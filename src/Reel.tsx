@@ -17,15 +17,17 @@ import {
   klemme,
   plane,
   planeSfx,
+  povZeile,
   promptForm,
   reelDuration,
   richteTakteAus,
   rollen,
+  serienMarke,
   tintenKarte,
   tippKurve,
   verteileAufnahme,
 } from './reel/planner';
-import { BildMasse, BUEHNE, OBEN, ReelProps, Szene, Tinte, Wort } from './reel/types';
+import { BildMasse, BUEHNE, OBEN, OBEN_MIT_SERIE, ReelProps, Szene, Tinte, Wort } from './reel/types';
 import { AudioSpur } from './reel/components/AudioSpur';
 import {
   AufnahmeRahmen,
@@ -39,6 +41,7 @@ import { Fortschritt } from './reel/components/Fortschritt';
 import { Hintergrund } from './reel/components/Hintergrund';
 import { ObenText } from './reel/components/ObenText';
 import { SafeZoneOverlay } from './reel/components/SafeZoneOverlay';
+import { PovEroeffnung, SerienMarke } from './reel/components/Serie';
 import { Untertitel } from './reel/components/Untertitel';
 
 export type { ReelProps, Szene, Wort };
@@ -109,6 +112,10 @@ export const Reel: React.FC<ReelProps> = (p) => {
   const pf = useMemo(() => promptForm(p.promptText || ''), [p.promptText]);
   const kurve = useMemo(() => tippKurve(pf.text, hash(pf.text)), [pf.text]);
   const { listeTexte } = useMemo(() => rollen(p), [p]);
+  // v60: Serie „Abkürzung #n“ (nur mit Nummer) und Büro-POV-Zeile
+  const marke = serienMarke(p);
+  const obenTop = marke ? OBEN_MIT_SERIE : OBEN.top;
+  const zeile = useMemo(() => povZeile(p), [p]);
   // v51: Ausrichtung der großen Schritt-Karte wechselt je Reel (links oder mittig)
   const kartenMittig = hash(`${p.tool}|${p.toolUrl}|mittig`) % 2 === 1;
   const sfxCues = useMemo(
@@ -132,6 +139,7 @@ export const Reel: React.FC<ReelProps> = (p) => {
     oi > 0 &&
     !takte[oi].loop &&
     !vollKarte(takte[oi - 1]) &&
+    takte[oi - 1].inhalt !== 'pov' &&
     takte[oi - 1].oben.text === takt.oben.text &&
     takte[oi - 1].oben.art === takt.oben.art
   ) {
@@ -237,6 +245,8 @@ export const Reel: React.FC<ReelProps> = (p) => {
       />
     );
   } else if (takt.inhalt === 'schritt') {
+    // v60: Büro-POV ohne Website: leichter Ranzoom im Wechsel, damit die Karte nicht still steht
+    const punch = takt.kam.z > 1.01 ? (istVoll ? 1 + (takt.kam.z - 1) * 0.6 : takt.kam.z) : 1;
     inhalt = (
       <FokusKarte
         items={listeTexte}
@@ -245,8 +255,8 @@ export const Reel: React.FC<ReelProps> = (p) => {
         toolUrl={p.toolUrl}
         mittig={kartenMittig}
         seit={seit}
-        driftScale={driftScale}
-        hoehe={istVoll ? BUEHNE.y + BUEHNE.h - OBEN.top - 16 : undefined}
+        driftScale={driftScale * punch}
+        hoehe={istVoll ? BUEHNE.y + BUEHNE.h - obenTop - 16 : undefined}
       />
     );
   } else if (takt.inhalt === 'teilen') {
@@ -266,17 +276,32 @@ export const Reel: React.FC<ReelProps> = (p) => {
         musik={p.musik}
       />
 
+      {/* v60: POV-Eröffnung ab Bild 0; beim Wechsel ins Tool blendet sie mit Federung aus (kein leeres Bild) */}
+      {takt.inhalt === 'pov' && (
+        <PovEroeffnung
+          zeile={zeile}
+          shot={shot}
+          seit={ti === 0 ? Infinity : seit}
+          drift={driftProgress}
+        />
+      )}
+      {takt.inhalt !== 'pov' && vor?.inhalt === 'pov' && !takt.loop && rein < 0.995 && (
+        <PovEroeffnung zeile={zeile} shot={shot} seit={Infinity} drift={1} deckkraft={1 - rein} />
+      )}
+
       <Fortschritt frame={f} gesamt={durationInFrames} szenenGrenzen={szenenGrenzen} />
 
-      {!istVoll && <ObenText o={takt.oben} tool={p.tool} toolUrl={p.toolUrl} seit={obenSeit} />}
+      {!istVoll && takt.inhalt !== 'pov' && (
+        <ObenText o={takt.oben} tool={p.tool} toolUrl={p.toolUrl} seit={obenSeit} top={obenTop} />
+      )}
 
       <div
         style={{
           position: 'absolute',
           left: BUEHNE.x,
-          top: istVoll ? OBEN.top + 8 : BUEHNE.y,
+          top: istVoll ? obenTop + 8 : BUEHNE.y,
           width: BUEHNE.b,
-          height: istVoll ? BUEHNE.y + BUEHNE.h - OBEN.top - 8 : BUEHNE.h,
+          height: istVoll ? BUEHNE.y + BUEHNE.h - obenTop - 8 : BUEHNE.h,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -294,6 +319,8 @@ export const Reel: React.FC<ReelProps> = (p) => {
       </div>
 
       <Untertitel gruppen={gruppen} />
+
+      {marke && <SerienMarke text={marke} />}
 
       {p.safeZone && <SafeZoneOverlay />}
     </AbsoluteFill>
