@@ -101,9 +101,11 @@ type ObenTextProps = {
   tool: string;
   toolUrl: string;
   seit: number;
+  /** v60: Oberkante (mit Seriennummer etwas tiefer) */
+  top?: number;
 };
 
-export const ObenText: React.FC<ObenTextProps> = ({ o, tool, toolUrl, seit }) => {
+export const ObenText: React.FC<ObenTextProps> = ({ o, tool, toolUrl, seit, top = OBEN.top }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const s =
@@ -130,8 +132,8 @@ export const ObenText: React.FC<ObenTextProps> = ({ o, tool, toolUrl, seit }) =>
   const domain = cleanDomain(toolUrl);
   const stil: React.CSSProperties = {
     position: 'absolute',
-    top: OBEN.top,
-    height: OBEN.unten - OBEN.top,
+    top,
+    height: OBEN.unten - top,
     left: SPALTE.links,
     width: SPALTE.rechts - SPALTE.links,
     display: 'flex',
@@ -176,6 +178,39 @@ export const ObenText: React.FC<ObenTextProps> = ({ o, tool, toolUrl, seit }) =>
           }}
         >
           <Gefaerbt text={o.text} tool={tool} underlineProgress={underline} />
+        </div>
+      </div>
+    );
+  }
+
+  if (o.art === 'pov') {
+    // v60: Büro-POV – die Situation bleibt nach der Eröffnung oben stehen, das Tool kommt darunter
+    const L = o.text.length;
+    const fs = L <= 28 ? 70 : L <= 44 ? 62 : 54;
+    return (
+      <div style={{ ...stil, alignItems: 'center', textAlign: 'center', gap: 10 }}>
+        <div
+          style={{
+            fontWeight: 800,
+            fontSize: Math.round(fs * 0.62),
+            lineHeight: 1,
+            letterSpacing: -0.8,
+            color: C.inkSoft,
+          }}
+        >
+          POV:
+        </div>
+        <div
+          style={{
+            fontWeight: 800,
+            fontSize: fs,
+            lineHeight: 1.07,
+            letterSpacing: -1.8,
+            wordSpacing: '0.14em',
+            textWrap: 'balance',
+          }}
+        >
+          <Gefaerbt text={o.text} tool={tool} />
         </div>
       </div>
     );
