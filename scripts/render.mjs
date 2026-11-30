@@ -132,6 +132,10 @@ const props = {
   dauer,
   sfx: daten.sfx !== false,
   musik: daten.musik !== false,
+  // v60: Serie „Abkürzung #n“ und Büro-POV (fehlen die Felder, sieht alles aus wie bisher)
+  format: daten.format ? String(daten.format) : undefined,
+  situation: daten.situation ? String(daten.situation) : undefined,
+  serieNr: Number(daten.serie_nr ?? daten.serieNr) || undefined,
 };
 fs.writeFileSync('props.json', JSON.stringify(props, null, 1));
 
