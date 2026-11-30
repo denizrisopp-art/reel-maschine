@@ -6,12 +6,15 @@ import {
   cleanDomain,
   cursorBei,
   gruppiere,
+  istPov,
   kameraPx,
   musikLautstaerke,
   plane,
   planeSfx,
+  povZeile,
   promptForm,
   reelDuration,
+  serienMarke,
   tippKurve,
   toolMarken,
   verteileAufnahme,
@@ -145,4 +148,33 @@ test('cursorBei (v31) rechnet zwischen gespeicherten Mauspunkten', () => {
   assert.deepEqual(cursorBei(c, 0.5), { x: 0.4, y: 0.30000000000000004 });
   assert.deepEqual(cursorBei(c, 5), { x: 0.6, y: 0.4 });
   assert.equal(cursorBei([], 1), null);
+});
+
+test('v60: Serie und Büro-POV nur mit passenden Feldern', () => {
+  assert.equal(serienMarke(sample), null, 'ohne serieNr keine Marke');
+  assert.equal(serienMarke({ serieNr: 14 }), 'Abkürzung #14');
+  assert.equal(serienMarke({ serieNr: 0 }), null);
+  assert.equal(istPov(sample), false, 'Beispiel ist zeigen');
+  const pov = { ...sample, szenen: sample.szenen.map((s, i) => (i ? s : { ...s, titel: 'POV: Chef will die Folien um vier.' })) };
+  assert.equal(istPov(pov), true, 'Hook mit POV: gilt ohne format als Büro-POV');
+  assert.equal(istPov({ ...pov, format: 'zeigen' }), false, 'format geht vor');
+  assert.equal(istPov({ ...sample, format: 'buero_pov' }), true);
+  assert.equal(povZeile(pov), 'Chef will die Folien um vier.');
+  assert.equal(povZeile({ ...pov, situation: 'Meeting hätte eine Mail sein können.' }), 'Meeting hätte eine Mail sein können.');
+});
+
+test('v60: Büro-POV beginnt mit der POV-Eröffnung, ohne Ablauf-Liste, höchstens zwei Schritte', () => {
+  const gesamt = reelDuration(sample, REEL_FPS);
+  const p = { ...sample, format: 'buero_pov', situation: 'Chef will den Plan bis vier.' };
+  for (const hatShot of [false, true]) {
+    const { takte } = plane(p, REEL_FPS, gesamt, hatShot);
+    assert.equal(takte[0].inhalt, 'pov', 'Bild 0 ist die POV-Eröffnung');
+    assert.ok(takte[0].bis >= Math.round(1.3 * REEL_FPS), 'Eröffnung steht bis über das Titelbild bei 1 s');
+    assert.ok(!takte.some((t) => t.inhalt === 'liste'), 'keine Ablauf-Liste');
+    assert.ok(takte.every((t) => t.inhalt !== 'schritt' || (t.aktiv ?? 0) <= 1), 'höchstens zwei Schritt-Karten');
+    assert.equal(takte[takte.length - 1].inhalt, 'pov', 'Loop führt zurück zur Eröffnung');
+    assert.ok(takte.every((t) => t.inhalt === 'prompt' || t.bis - t.von <= 2.0 * REEL_FPS), 'kein Takt länger als 2 s (Tippen läuft durch)');
+  }
+  const ohne = plane(sample, REEL_FPS, gesamt, false).takte;
+  assert.ok(!ohne.some((t) => t.inhalt === 'pov'), 'zeigen bleibt wie bisher');
 });

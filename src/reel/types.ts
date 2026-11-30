@@ -32,6 +32,10 @@ export const FORTSCHRITT_Y = 186;
 export const OBEN = { top: 220, unten: 548 };
 export const BUEHNE = { x: 68, y: 586, b: 872, h: 696 };
 export const UT_UNTERKANTE = 1440;
+/** v60: Seriennummer „Abkürzung #n“ oben links, knapp unter dem freien Bereich (220 px) */
+export const SERIE = { x: 76, y: 236 };
+/** v60: mit Seriennummer rückt die Überschrift darunter */
+export const OBEN_MIT_SERIE = 276;
 export const BAR = 56;
 
 export type Szene = {
@@ -82,9 +86,15 @@ export type ReelProps = {
   sfx?: boolean;
   musik?: boolean;
   safeZone?: boolean;
+  /** v60: Format der Folge (buero_pov | zeigen); ohne Angabe gilt ein Hook mit „POV:“ als Büro-POV */
+  format?: string;
+  /** v60: POV-Zeile (höchstens 8 Wörter), sonst der Hook ohne „POV:“ */
+  situation?: string;
+  /** v60: laufende Nummer der Serie „Abkürzung #n“ (aus dem Gedächtnis, Schlüssel serie_nr) */
+  serieNr?: number;
 };
 
-export type Inhalt = 'shot' | 'prompt' | 'liste' | 'schritt' | 'teilen';
+export type Inhalt = 'shot' | 'prompt' | 'liste' | 'schritt' | 'teilen' | 'pov';
 
 export type Kamera = {
   z: number;
@@ -107,7 +117,7 @@ export type Tinte = { gw: number; gh: number; d: Uint8Array };
 export type BildMasse = { b: number; h: number; tinte?: Tinte };
 
 export type Oben = {
-  art: 'hook' | 'schritt' | 'titel';
+  art: 'hook' | 'schritt' | 'titel' | 'pov';
   text: string;
   nr?: number;
   gesamtSchritte?: number;

@@ -165,6 +165,31 @@ const SHOT_CHOREO: Kamera[] = [
   { z: 1.28, x: 0.5, y: 0.68, dz: 0, dy: 0.04 },
 ];
 
+// ---------- v60: Serie „Abkürzung #n“ und Büro-POV ----------
+
+/** Büro-POV: format buero_pov, oder ohne format ein Hook, der mit „POV:“ beginnt */
+export const istPov = (p: Pick<ReelProps, 'format' | 'szenen'>) => {
+  const f = String(p.format || '').trim().toLowerCase();
+  if (f) return f === 'buero_pov';
+  return /^\s*POV\s*:/i.test(p.szenen?.[0]?.titel || '');
+};
+
+/** Die Situation ohne „POV:“ (aus situation, sonst aus dem Hook) */
+export const povZeile = (p: Pick<ReelProps, 'situation' | 'szenen' | 'tool'>) =>
+  String(p.situation || p.szenen?.[0]?.titel || p.tool || '')
+    .replace(/^\s*POV\s*:\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/** „Abkürzung #n“ nur mit gültiger Nummer, sonst nichts (dann sieht alles aus wie bisher) */
+export const serienMarke = (p: Pick<ReelProps, 'serieNr'>) => {
+  const n = Math.round(Number(p.serieNr));
+  return Number.isFinite(n) && n >= 1 && n < 100000 ? `Abkürzung #${n}` : null;
+};
+
+/** Büro-POV-Karten ohne Screenshot: abwechselnd Totale und leichter Ranzoom (Punch-in) */
+const POV_NAH: Kamera = { z: 1.05, x: 0.5, y: 0.5, dz: 0.01 };
+
 export const rollen = (p: ReelProps) => {
   const sz = p.szenen.length
     ? p.szenen
@@ -184,7 +209,10 @@ export const rollen = (p: ReelProps) => {
     if (mitte[i]) nr[i] = ++k;
   });
   if (pIdx > 0 && pIdx !== letzte && k > 0) nr[pIdx] = ++k;
-  const gesamtSchritte = k;
+  // v60: Büro-POV zeigt höchstens zwei Schritte
+  const pov = istPov(p);
+  if (pov) nr.forEach((x, i) => (nr[i] = x ? Math.min(x, 2) : x));
+  const gesamtSchritte = pov ? Math.min(k, 2) : k;
   const schritte = (p.schritte || []).map((s) => String(s).trim()).filter(Boolean);
   let listeTexte = schritte.length
     ? schritte
@@ -201,12 +229,13 @@ export const rollen = (p: ReelProps) => {
     nr,
     gesamtSchritte,
     schritte,
-    listeTexte: listeTexte.slice(0, 5),
+    listeTexte: listeTexte.slice(0, pov ? 2 : 5),
+    pov,
   };
 };
 
 export const plane = (p: ReelProps, fps: number, gesamt: number, hatShot: boolean) => {
-  const { sz, n, letzte, prompt, pIdx, mitte, nr, gesamtSchritte, schritte, listeTexte } = rollen(p);
+  const { sz, n, letzte, prompt, pIdx, mitte, nr, gesamtSchritte, schritte, listeTexte, pov } = rollen(p);
   const r = zufall(hash(`${p.tool}|${sz[0].titel}`));
   // v51: Varianten ohne Screenshot (Startansicht der Schritt-Szenen), unabhängig vom Kamera-Zufall
   const kartenStart = hash(`${p.tool}|${p.toolUrl}|karten`) % 2;
@@ -261,7 +290,9 @@ export const plane = (p: ReelProps, fps: number, gesamt: number, hatShot: boolea
   const takte: Takt[] = [];
   const oben = (i: number): Oben =>
     i === 0
-      ? { art: 'hook', text: sz[0].titel }
+      ? pov
+        ? { art: 'pov', text: povZeile(p) }
+        : { art: 'hook', text: sz[0].titel }
       : nr[i]
         ? { art: 'schritt', text: sz[i].titel, nr: nr[i], gesamtSchritte }
         : { art: 'titel', text: sz[i].titel };
@@ -275,6 +306,14 @@ export const plane = (p: ReelProps, fps: number, gesamt: number, hatShot: boolea
     aktiv: number,
     mitListe: boolean,
   ): Takt => {
+    if (pov) {
+      // v60: Büro-POV ohne Ablauf-Liste; mit Website immer das echte Tool, sonst höchstens zwei Schritt-Karten
+      if (hatShot && !(mitListe && j % 2 === 1)) {
+        return { von: a, bis: b, inhalt: 'shot', kam: naechsteShot(), oben: o, szenenIdx, beat: j };
+      }
+      const k = klemme(aktiv, 0, Math.max(0, listeTexte.length - 1));
+      return { von: a, bis: b, inhalt: 'schritt', kam: j % 2 ? POV_NAH : TOTAL, oben: o, szenenIdx, aktiv: k, beat: j };
+    }
     if (hatShot && !(mitListe && j % 2 === 1)) {
       return { von: a, bis: b, inhalt: 'shot', kam: naechsteShot(), oben: o, szenenIdx, beat: j };
     }
@@ -329,7 +368,15 @@ export const plane = (p: ReelProps, fps: number, gesamt: number, hatShot: boolea
 
   // 1) Hook
   const hookEnde = n === 1 ? gesamt : bis(0);
-  teile(0, hookEnde).forEach(([a, b], j) => {
+  if (pov) {
+    // v60: Bild 0 ist die POV-Eröffnung (Situation groß, Tool unscharf dahinter), mindestens bis
+    // etwa 1,4 s (Titelbild bei 1 s), danach das echte Tool mit der POV-Zeile oben
+    const eroeffnung =
+      hookEnde <= Math.round(2.0 * fps) ? hookEnde : Math.round((1.4 + r() * 0.25) * fps);
+    takte.push({ von: 0, bis: eroeffnung, inhalt: 'pov', kam: TOTAL, oben: oben(0), szenenIdx: 0, beat: 0 });
+    teile(eroeffnung, hookEnde).forEach(([a, b], j) => takte.push(bildTakt(a, b, 0, oben(0), j + 1, 0, false)));
+  }
+  teile(0, pov ? 0 : hookEnde).forEach(([a, b], j) => {
     const teaser = !!prompt && (prompt.length <= 210 || !hatShot);
     if (j === 0 && teaser) {
       takte.push({ von: a, bis: b, inhalt: 'prompt', kam: TOTAL, oben: oben(0), szenenIdx: 0, beat: j });
