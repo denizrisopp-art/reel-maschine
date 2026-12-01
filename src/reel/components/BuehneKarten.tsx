@@ -1,7 +1,7 @@
 import React from 'react';
 import { Freeze, Img, OffthreadVideo, spring, useCurrentFrame, useVideoConfig } from 'remotion';
 import { monoFontFamily } from '../../fonts';
-import { cleanDomain, cursorBei, glatterCursor, kameraPx, klemme, lerp, shotGeometrie } from '../planner';
+import { cleanDomain, cursorBei, glatteSpalte, glatterCursor, kameraPx, klemme, lerp, nahMitte, shotGeometrie } from '../planner';
 import { Aufnahme, BAR, BildMasse, BUEHNE, C, Kamera } from '../types';
 import { Gefaerbt, Nummer } from './ObenText';
 
@@ -264,17 +264,13 @@ export const AufnahmeRahmen: React.FC<AufnahmeRahmenProps> = ({
   const letzte = Math.max(0, Math.floor(aufn.dauer * fps) - 1);
   const lokal = Math.min(letzte, Math.max(0, Math.round(t0 * fps) + seit));
   const tRec = lokal / fps;
-  // Nah-Takte: senkrecht folgt die Kamera dem Zeiger, waagerecht liegt der Ausschnitt an der linken
-  // oder rechten Seitenkante (wie v45: Website-Text beginnt fast immer links), Wechsel weich
+  // Nah-Takte: die Kamera zieht dem Zeiger weich nach; waagerecht zeigt sie die ganze Textspalte um
+  // den Zeiger (v31b), damit weder mittige Überschriften noch linksbündiger Text angeschnitten werden
   const mitMaus = (k: Kamera): Kamera => {
     if (!k.folgen) return k;
     const g = glatterCursor(aufn.cursor, tRec);
-    const halb = Wv / (2 * W * k.z);
-    // links bleiben, solange der Zeiger mit etwas Rand in den linken Ausschnitt passt
-    const breite = 1 / k.z;
-    const s = klemme((g.x - (breite - 0.12)) / 0.12, 0, 1);
-    const weich = s * s * (3 - 2 * s);
-    return { ...k, x: lerp(halb, 1 - halb, weich), y: g.y };
+    const x = nahMitte(g.x, Wv / (W * k.z), glatteSpalte(aufn.spalten, tRec));
+    return { ...k, x, y: lerp(g.y, 0.45, 0.2) };
   };
   const ziel = kameraPx(mitMaus(kam), W, H, Wv, hv, driftProgress);
   const alt = vorKam && fahrt < 1 ? kameraPx(mitMaus(vorKam), W, H, Wv, hv, 1) : ziel;

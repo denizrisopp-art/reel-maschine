@@ -68,11 +68,11 @@ export const PovEroeffnung: React.FC<PovProps> = ({ zeile, shot, seit, drift, de
               height: '100%',
               objectFit: 'cover',
               objectPosition: '50% 0%',
-              filter: 'blur(16px) saturate(0.9)',
+              filter: 'blur(30px) saturate(0.9)',
               transform: `scale(${1.12 + 0.05 * klemme(drift, 0, 1)})`,
             }}
           />
-          <AbsoluteFill style={{ background: 'rgba(14,14,16,0.73)' }} />
+          <AbsoluteFill style={{ background: 'rgba(14,14,16,0.8)' }} />
         </div>
       ) : null}
       <div
