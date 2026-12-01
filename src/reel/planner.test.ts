@@ -5,10 +5,12 @@ import {
   aktivesWortIndex,
   cleanDomain,
   cursorBei,
+  glatteSpalte,
   gruppiere,
   istPov,
   kameraPx,
   musikLautstaerke,
+  nahMitte,
   plane,
   planeSfx,
   povZeile,
@@ -177,4 +179,30 @@ test('v60: Büro-POV beginnt mit der POV-Eröffnung, ohne Ablauf-Liste, höchste
   }
   const ohne = plane(sample, REEL_FPS, gesamt, false).takte;
   assert.ok(!ohne.some((t) => t.inhalt === 'pov'), 'zeigen bleibt wie bisher');
+});
+
+test('v31b: Nah-Ausschnitt zeigt die ganze Textspalte oder beginnt an ihrem linken Rand', () => {
+  const breite = 1 / 1.5;
+  // schmale, mittige Spalte (Überschrift, Eingabefeld): ganz im Bild
+  const m1 = nahMitte(0.4, breite, { l: 0.25, r: 0.75 });
+  assert.ok(m1 - breite / 2 <= 0.25 && m1 + breite / 2 >= 0.75, 'mittige Spalte ganz sichtbar');
+  // breite, linksbündige Spalte: Ausschnitt beginnt kurz vor dem Textanfang
+  const m2 = nahMitte(0.5, breite, { l: 0.04, r: 0.96 });
+  assert.ok(m2 - breite / 2 <= 0.04 + 1e-9, 'Textanfang links sichtbar');
+  // Zeiger weit rechts: Ausschnitt rückt nach, Zeiger bleibt im Bild
+  const m3 = nahMitte(0.9, breite, { l: 0.04, r: 0.96 });
+  assert.ok(m3 + breite / 2 >= 0.9 + 0.04, 'Zeiger sichtbar');
+  // nie über den Seitenrand hinaus, ohne Spalte wie bisher dem Zeiger nach
+  for (const x of [0, 0.2, 0.5, 0.8, 1]) {
+    const m = nahMitte(x, breite, { l: 0.3, r: 0.6 });
+    assert.ok(m >= breite / 2 - 1e-9 && m <= 1 - breite / 2 + 1e-9);
+  }
+  assert.ok(Math.abs(nahMitte(0.4, breite, null) - (0.4 + (0.5 - 0.4) * 0.35)) < 1e-9);
+  // Spalte wechselt weich statt zu springen
+  const sp = [{ t: 0, l: 0.3, r: 0.7 }, { t: 2, l: 0.05, r: 0.95 }];
+  const a = glatteSpalte(sp, 2.0)!;
+  const b = glatteSpalte(sp, 2.3)!;
+  const c = glatteSpalte(sp, 2.7)!;
+  assert.ok(a.l > b.l && b.l > c.l && Math.abs(c.l - 0.05) < 1e-9, 'Übergang über rund 0,6 s');
+  assert.equal(glatteSpalte(undefined, 1), null);
 });

@@ -5,6 +5,7 @@ import {
   Kamera,
   Oben,
   REEL_FPS,
+  SpaltenPunkt,
   ReelProps,
   SfxCue,
   BAR,
@@ -851,6 +852,49 @@ export const glatterCursor = (c: CursorPunkt[] | undefined, t: number) => {
   return { x: sx / sw, y: sy / sw };
 };
 
+/** v31b: Textspalte zur Aufnahmezeit t, weich über die letzten 0,6 s gemittelt (kein Sprung nach dem Scrollen) */
+export const glatteSpalte = (sp: SpaltenPunkt[] | undefined, t: number): { l: number; r: number } | null => {
+  if (!sp || !sp.length) return null;
+  const bei = (tq: number) => {
+    let x = sp[0];
+    for (const s of sp) if (s.t <= tq) x = s;
+    return x;
+  };
+  let l = 0;
+  let r = 0;
+  let w = 0;
+  for (let d = 0; d <= 0.6 + 1e-6; d += 0.05) {
+    const s = bei(Math.max(0, t - d));
+    const g = 1 - d / 0.65;
+    l += s.l * g;
+    r += s.r * g;
+    w += g;
+  }
+  return { l: l / w, r: r / w };
+};
+
+/**
+ * v31b: Mitte des Nah-Ausschnitts (Anteil der Breite). Passt die Textspalte hinein, wird sie ganz
+ * gezeigt; ist sie breiter, beginnt der Ausschnitt an ihrem linken Rand und rückt nur so weit nach
+ * rechts, dass der Zeiger sichtbar bleibt. Ohne Spalte: dem Zeiger nach, etwas zur Bildmitte hin.
+ */
+export const nahMitte = (zeigerX: number, breite: number, spalte: { l: number; r: number } | null) => {
+  const halb = breite / 2;
+  if (!spalte || !(spalte.r > spalte.l)) return lerp(zeigerX, 0.5, 0.35);
+  const rand = 0.025;
+  let m: number;
+  if (spalte.r - spalte.l + 2 * rand <= breite) {
+    m = (spalte.l + spalte.r) / 2;
+  } else {
+    m = spalte.l - rand + halb;
+    // Zeiger rechts außerhalb: nachrücken (mit etwas Luft)
+    m = Math.max(m, zeigerX - halb + 0.07);
+  }
+  // der Zeiger bleibt immer im Bild
+  m = klemme(m, zeigerX - halb + 0.05, zeigerX + halb - 0.05);
+  return klemme(m, halb, 1 - halb);
+};
+
 export const gueltigeAufnahme = (a?: Aufnahme): Aufnahme | undefined =>
   a && a.datei && a.breite > 0 && a.hoehe > 0 && a.dauer >= 1.5 ? a : undefined;
 
@@ -870,7 +914,7 @@ export const verteileAufnahme = (
   if (!aufn) return takte;
   const r = zufall(seed);
   // Variante je Reel: wie nah die Kamera an den Mauszeiger rangeht
-  const zNah = 1.68 + r() * 0.26;
+  const zNah = 1.45 + r() * 0.17;
   const totale: Kamera = { z: 1, x: 0.5, y: 0.5, dz: 0.022, dy: 0 };
   const nah: Kamera = { z: +zNah.toFixed(3), x: 0.5, y: 0.5, dz: 0.035, dy: 0, folgen: true };
   const out = takte.map((t) => ({ ...t }));

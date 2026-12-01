@@ -67,8 +67,12 @@ export type Aufnahme = {
   dauer: number;
   /** Mausweg (Zeit in s, Lage als Anteil des Bildes), die Vorlage zeichnet den Zeiger nach */
   cursor?: CursorPunkt[];
+  /** v31b: Textspalte rund um den Zeiger (links/rechts als Anteil der Breite), damit der Nah-Ausschnitt nichts anschneidet */
+  spalten?: SpaltenPunkt[];
   bild?: string;
 };
+
+export type SpaltenPunkt = { t: number; l: number; r: number };
 
 export type ReelProps = {
   tool: string;
