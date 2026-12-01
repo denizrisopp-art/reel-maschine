@@ -101,7 +101,7 @@ if (daten.toolUrl && process.env.AUFNAHME !== 'aus') {
       ...daten.szenen.map((s) => s.titel),
       ...(Array.isArray(daten.schritte) ? daten.schritte : []),
     ];
-    aufnahme = (await aufnehmen({ url: daten.toolUrl, woerter: begriffe, ziel: pub })) || undefined;
+    aufnahme = (await aufnehmen({ url: daten.toolUrl, woerter: begriffe, tool: daten.tool, ziel: pub })) || undefined;
   } catch (e) {
     console.log('Bildschirmaufnahme übersprungen:', e.message);
   }

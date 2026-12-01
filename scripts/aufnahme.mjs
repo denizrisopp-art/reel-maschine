@@ -34,7 +34,7 @@ const ffmpegPfad = () => {
   return { bin: 'ffmpeg', lib: '' };
 };
 
-export async function aufnehmen({ url, woerter = [], ziel, limitMs = 40000 }) {
+export async function aufnehmen({ url, woerter = [], tool = '', ziel, limitMs = 40000 }) {
   let pw;
   try {
     pw = await import('playwright-core');
@@ -171,6 +171,15 @@ export async function aufnehmen({ url, woerter = [], ziel, limitMs = 40000 }) {
     const merke = () =>
       cursor.push({ t: +jetzt().toFixed(3), x: +(mx / BREITE).toFixed(4), y: +(my / HOEHE).toFixed(4) });
     merke();
+    // Textspalte rund um den Zeiger (links/rechts als Anteil der Breite): Die Vorlage legt den
+    // Nah-Ausschnitt so, dass er keine Überschrift oder Zeile mittendurch schneidet
+    const spalten = [];
+    const merkeSpalte = async () => {
+      const t = +jetzt().toFixed(3);
+      const sp = await textSpalte(page, my, HOEHE * 0.3);
+      if (sp) spalten.push({ t, l: +(sp.l / BREITE).toFixed(4), r: +(sp.r / BREITE).toFixed(4) });
+    };
+    await merkeSpalte();
     // Maus wie von Hand: leicht gebogene Bahn, weich beschleunigt, kurzes Zögern am Ziel
     const fahre = async (zx, zy, ms) => {
       const sx = mx;
@@ -199,23 +208,27 @@ export async function aufnehmen({ url, woerter = [], ziel, limitMs = 40000 }) {
         const g = Math.sin((Math.PI * (i + 0.5)) / schritte) * (Math.PI / 2);
         await page.mouse.wheel(0, (dy / schritte) * g);
         await warte(ms / schritte);
+        if (i === Math.floor(schritte / 2)) await merkeSpalte();
       }
       merke();
+      await merkeSpalte();
     };
 
     await warte(650);
     merke();
-    const ziel1 = await findeZiel(page, woerter);
+    const ziel1 = await findeZiel(page, woerter, undefined, tool);
     if (ziel1) await fahre(ziel1.x, ziel1.y, 950);
     else await fahre(BREITE * 0.38, HOEHE * 0.42, 950);
+    await merkeSpalte();
     await warte(650);
     merke();
     await scrolle(340, 1500);
     await warte(800);
     merke();
-    const ziel2 = await findeZiel(page, woerter, ziel1?.text);
+    const ziel2 = await findeZiel(page, woerter, ziel1?.text, tool);
     if (ziel2) await fahre(ziel2.x, ziel2.y, 850);
     else await fahre(BREITE * 0.56, HOEHE * 0.5, 850);
+    await merkeSpalte();
     await warte(550);
     merke();
     await scrolle(300, 1300);
@@ -265,9 +278,10 @@ export async function aufnehmen({ url, woerter = [], ziel, limitMs = 40000 }) {
       hoehe: HOEHE,
       dauer: dauerVideo,
       cursor: cursor.filter((c) => c.t <= dauerVideo + 0.05),
+      spalten: spalten.filter((c) => c.t <= dauerVideo + 0.05),
     };
     console.log(
-      `Bildschirmaufnahme: ${dauerVideo.toFixed(1)} s, ${bilder.length} Bilder, Cookie ${cookie}, Ziele: ${ziel1?.text || '-'} / ${ziel2?.text || '-'} (${Date.now() - start} ms)`,
+      `Bildschirmaufnahme: ${dauerVideo.toFixed(1)} s, ${bilder.length} Bilder, Cookie ${cookie}, Ziele: ${ziel1?.text || '-'} / ${ziel2?.text || '-'}, Spalten ${spalten.map((x) => `${x.l.toFixed(2)}-${x.r.toFixed(2)}`).join(' ')} (${Date.now() - start} ms)`,
     );
   } catch (e) {
     console.log('Bildschirmaufnahme fehlgeschlagen:', String(e.message || e).split('\n')[0]);
@@ -280,37 +294,110 @@ export async function aufnehmen({ url, woerter = [], ziel, limitMs = 40000 }) {
   return ergebnis;
 }
 
-// Sichtbarer Link oder Knopf, dessen Text ein Wort aus Szenen-Titeln oder Schritten enthält
-async function findeZiel(page, woerter, ausser) {
+// Allerweltswörter, Tool-Name und Login-Knöpfe taugen nicht als Ziel für die Maus
+const STOPP = new Set(
+  ('öffnen öffne klicken klicke tippe tippen wähle wählen gehe gehen dann dein deine deinen deinem deiner hier jetzt ' +
+    'mehr alle über unter für mit ohne auch oben unten links rechts schick schicke reel diese dieser dieses einen eine ' +
+    'einem neue neuen neues direkt einfach danach sofort button knopf menü seite kannst wird werden schon noch nicht ' +
+    'damit dafür davon was wie wer wann warum')
+    .split(' '),
+);
+const NIE = /anmelden|einloggen|log ?in|sign ?in|sign ?up|registrieren|konto|account|cookie|herunterladen|download|install|kaufen|buy|preise|pricing|abonn|subscribe|datenschutz|privacy|impressum/i;
+
+// Ziel für die Maus: zuerst ein Knopf oder Link mit einem Wort aus Szenen-Titeln oder Schritten,
+// sonst das Eingabefeld (Chat-Tools), sonst ein Knopf nahe der Bildmitte. Bevorzugt mittig gelegene Ziele.
+async function findeZiel(page, woerter, ausser, tool = '') {
+  const toolWoerter = String(tool).toLowerCase().split(/\s+/);
   const begriffe = [
     ...new Set(
       woerter
         .flatMap((w) => String(w).split(/[\s,.:;!?„“"()/]+/))
-        .filter((w) => w.length >= 4)
-        .map((w) => w.toLowerCase()),
+        .map((w) => w.toLowerCase())
+        .filter((w) => w.length >= 4 && !STOPP.has(w) && !toolWoerter.includes(w)),
     ),
   ];
   return page
     .evaluate(
-      ({ begriffe, ausser }) => {
+      ({ begriffe, ausser, nie }) => {
+        const NIE_RE = new RegExp(nie, 'i');
         const kandidaten = [
-          ...document.querySelectorAll('a, button, [role="button"], [role="tab"], [role="menuitem"]'),
+          ...document.querySelectorAll(
+            'a, button, [role="button"], [role="tab"], [role="menuitem"], textarea, input[type="text"], input[type="search"], input:not([type]), [contenteditable="true"]',
+          ),
         ];
         let best = null;
         for (const el of kandidaten) {
           const r = el.getBoundingClientRect();
-          if (r.width < 20 || r.height < 12 || r.top < 8 || r.bottom > innerHeight - 40 || r.left < 0 || r.right > innerWidth)
+          if (r.width < 24 || r.height < 14 || r.top < 40 || r.bottom > innerHeight - 40 || r.left < 0 || r.right > innerWidth)
             continue;
-          const t = (el.innerText || el.getAttribute('aria-label') || '').trim();
-          if (!t || t.length > 40 || t === ausser) continue;
+          const s = getComputedStyle(el);
+          if (s.visibility === 'hidden' || s.display === 'none' || +s.opacity < 0.1) continue;
+          const eingabe = /^(TEXTAREA|INPUT)$/.test(el.tagName) || el.isContentEditable;
+          const t = (
+            eingabe
+              ? el.getAttribute('placeholder') || el.getAttribute('aria-label') || 'Eingabe'
+              : el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || ''
+          ).trim();
+          if (!t || t.length > 48 || t === ausser || NIE_RE.test(t)) continue;
           const tl = t.toLowerCase();
           const treffer = begriffe.filter((b) => tl.includes(b)).length;
-          if (treffer && (!best || treffer > best.treffer))
-            best = { x: r.left + r.width / 2, y: r.top + r.height / 2, text: t, treffer };
+          // Mitte des Ziels liegt besser in der Bildmitte als am Rand (Kamera schneidet sonst Inhalt ab)
+          const cx = r.left + r.width / 2;
+          const cy = r.top + r.height / 2;
+          const mitte = 1 - Math.min(1, Math.hypot((cx - innerWidth / 2) / (innerWidth / 2), (cy - innerHeight / 2) / (innerHeight / 2)));
+          const punkte = treffer * 3 + (eingabe ? 2.5 : 0) + mitte * 1.5 + (r.width * r.height > 2500 ? 0.3 : 0);
+          if (!treffer && !eingabe && mitte < 0.45) continue;
+          if (!best || punkte > best.punkte) {
+            // bei Eingabefeldern nicht auf die Mitte, sondern ins linke Drittel (wo man hineinklicken würde)
+            const zx = eingabe ? r.left + Math.min(r.width * 0.3, 220) : cx;
+            best = { x: zx, y: cy, text: t, punkte };
+          }
         }
         return best;
       },
-      { begriffe, ausser },
+      { begriffe, ausser, nie: NIE.source },
+    )
+    .catch(() => null);
+}
+
+// Waagerechte Ausdehnung des sichtbaren Texts (und der Eingabefelder) in einem Band um die Höhe y.
+// Ränder als 5- und 95-%-Wert, damit ein einzelnes Symbol am Rand die Spalte nicht aufbläht.
+async function textSpalte(page, y, halb) {
+  return page
+    .evaluate(
+      ({ y0, y1 }) => {
+        const links = [];
+        const rechts = [];
+        const nimm = (r) => {
+          if (r.width < 4 || r.height < 6 || r.bottom < y0 || r.top > y1 || r.right < 0 || r.left > innerWidth) return;
+          if (r.width > innerWidth * 0.96) return;
+          links.push(Math.max(0, r.left));
+          rechts.push(Math.min(innerWidth, r.right));
+        };
+        const sichtbar = (el) => {
+          const s = el && getComputedStyle(el);
+          return s && s.visibility !== 'hidden' && s.display !== 'none' && +s.opacity > 0.05;
+        };
+        const gang = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        const bereich = document.createRange();
+        let n = 0;
+        while (gang.nextNode() && n < 2500) {
+          const knoten = gang.currentNode;
+          if ((knoten.textContent || '').trim().length < 2 || !sichtbar(knoten.parentElement)) continue;
+          n++;
+          bereich.selectNodeContents(knoten);
+          for (const r of bereich.getClientRects()) nimm(r);
+        }
+        for (const el of document.querySelectorAll('textarea, input[type="text"], input[type="search"], input:not([type]), [contenteditable="true"]')) {
+          if (sichtbar(el)) nimm(el.getBoundingClientRect());
+        }
+        if (links.length < 2) return null;
+        links.sort((a, b) => a - b);
+        rechts.sort((a, b) => a - b);
+        const q = (a, p) => a[Math.min(a.length - 1, Math.max(0, Math.round(p * (a.length - 1))))];
+        return { l: q(links, 0.05), r: q(rechts, 0.95) };
+      },
+      { y0: y - halb, y1: y + halb },
     )
     .catch(() => null);
 }
