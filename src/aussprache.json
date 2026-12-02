@@ -1,0 +1,42 @@
+{
+  "_hinweis": "v33: gilt nur für die Stimme (ElevenLabs). Untertitel zeigen immer den Originaltext. Schlüssel = Schreibweise im Skript (Groß- und Kleinschreibung genau), Wert = so soll die Stimme es sagen. Einträge mit Leerzeichen gelten über mehrere Wörter. Neue Namen nur aufnehmen, wenn ein Name im echten Reel falsch klang.",
+  "namen": {
+    "ChatGPT": "Tschätt-Dschi-Pi-Ti",
+    "Gemini": "Dschemini",
+    "Copilot": "Kopailot",
+    "DeepL": "Diep-Ell",
+    "Notion": "Nouschen",
+    "Teams": "Tiems",
+    "Edge": "Edsch",
+    "Claude": "Klohd",
+    "Meta AI": "Meta Ei-Ei",
+    "Otter.ai": "Otter Ei-Ei",
+    "KI": "Ka-I",
+    "PDF": "Pe-De-Ef",
+    "PDFs": "Pe-De-Efs",
+    "URL": "U-Er-El",
+    "Strg": "Steuerung",
+    "Entf": "Entfernen"
+  },
+  "abkuerzungen": {
+    "z. B.": "zum Beispiel",
+    "z.B.": "zum Beispiel",
+    "d. h.": "das heißt",
+    "d.h.": "das heißt",
+    "u. a.": "unter anderem",
+    "u.a.": "unter anderem",
+    "bzw.": "beziehungsweise",
+    "ca.": "circa",
+    "usw.": "und so weiter",
+    "inkl.": "inklusive",
+    "evtl.": "eventuell",
+    "ggf.": "gegebenenfalls",
+    "Nr.": "Nummer",
+    "Min.": "Minuten",
+    "Sek.": "Sekunden",
+    "Std.": "Stunden",
+    "Mio.": "Millionen",
+    "Mrd.": "Milliarden"
+  },
+  "stumm": ["POV:", "POV"]
+}
