@@ -1,78 +1,56 @@
-// Baut ein Reel aus den Daten von n8n: Assets -> Stimme (ElevenLabs) -> Timing -> Bildschirmaufnahme (v31) -> Remotion 30fps -> MP4
+// Baut ein Reel aus den Daten von n8n: Assets -> Stimme (ElevenLabs, v33/v46 in stimme.mjs) -> Timing -> Bildschirmaufnahme (v31) -> Remotion 30fps -> MP4
 import fs from 'node:fs';
 import path from 'node:path';
 import { bundle } from '@remotion/bundler';
 import { renderMedia, selectComposition } from '@remotion/renderer';
 import { prepareAssets } from './prepare-assets.mjs';
+import { baueSprechtext, ladeAussprache, pausenKuerzen, stimmeHolen, zeitAbbilden, zeitenZuordnen } from './stimme.mjs';
 
 prepareAssets();
 
 const daten = JSON.parse(process.env.DATEN || fs.readFileSync('daten.json', 'utf8'));
 const key = process.env.ELEVENLABS_API_KEY;
-if (!key) throw new Error('ELEVENLABS_API_KEY fehlt (GitHub-Secret)');
+if (!key && !process.env.STIMME_ATTRAPPE) throw new Error('ELEVENLABS_API_KEY fehlt (GitHub-Secret)');
 const pub = path.resolve('public');
 fs.mkdirSync(pub, { recursive: true });
 fs.mkdirSync(path.resolve('out'), { recursive: true });
 
-// 1) Stimme mit Zeitstempeln je Buchstabe
+// 1) Stimme mit Zeitstempeln je Buchstabe (v33: Sprechtext mit Aussprache-Liste, eleven_v4 ohne Nachbeschleunigung)
 const teile = daten.szenen.map((s) => String(s.text).replace(/\s+/g, ' ').trim());
-const volltext = teile.join(' ');
-const tts = await (
-  await fetch(
-    `https://api.elevenlabs.io/v1/text-to-speech/${daten.voiceId}/with-timestamps?output_format=mp3_44100_128`,
-    {
-      method: 'POST',
-      headers: { 'xi-api-key': key, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        text: volltext,
-        model_id: 'eleven_multilingual_v2',
-        language_code: 'de',
-        voice_settings: {
-          stability: 0.45,
-          similarity_boost: 0.8,
-          style: 0.15,
-          use_speaker_boost: true,
-          speed: 1.1,
-        },
-      }),
-    },
-  )
-).json();
-if (!tts.audio_base64) throw new Error('ElevenLabs: ' + JSON.stringify(tts).slice(0, 300));
+const sprech = baueSprechtext(teile, ladeAussprache());
+if (sprech.text !== teile.join(' ')) console.log('Sprechtext für die Stimme:', sprech.text);
+const tts = await stimmeHolen({ text: sprech.text, voiceId: daten.voiceId, key });
+console.log('Stimme:', tts.modell);
 fs.writeFileSync(path.join(pub, 'stimme.mp3'), Buffer.from(tts.audio_base64, 'base64'));
 const al = tts.alignment;
-const zS = al.character_start_times_seconds;
-const zE = al.character_end_times_seconds;
-const dauer = +(zE[zE.length - 1] + 0.6).toFixed(2);
+const zuordnung = zeitenZuordnen(sprech.gruppen, al, sprech.text);
 
-// Szenengrenzen + Wörter mit Zeit
-const starts = [];
-let pos = 0;
-teile.forEach((t, i) => {
-  starts.push(i === 0 ? 0 : zS[Math.min(pos, zS.length - 1)]);
-  pos += t.length + 1;
-});
+// v46: Sprechpausen über 0,34 s auf rund 0,26 s kürzen (nur in stillen Bereichen), Zeiten rücken mit
+let audioDatei = 'stimme.mp3';
+let schnitte = [];
+try {
+  schnitte = pausenKuerzen(path.join(pub, 'stimme.mp3'), path.join(pub, 'stimme.wav'), al);
+  audioDatei = 'stimme.wav';
+  const weg = schnitte.reduce((s, [a, b]) => s + b - a, 0);
+  console.log('Pausen gekürzt:', schnitte.length, 'Stellen,', weg.toFixed(2), 's');
+} catch (e) {
+  schnitte = [];
+  console.log('Pausen nicht gekürzt:', e.message);
+}
+const zeit = (t) => +zeitAbbilden(t, schnitte).toFixed(3);
+const zE = al.character_end_times_seconds;
+const dauer = +(zeit(zE[zE.length - 1]) + 0.5).toFixed(2);
+
+// Szenengrenzen + Wörter mit Zeit (Untertitel im Originalwortlaut)
+const starts = teile.map((_, i) => (i === 0 ? 0 : zeit(zuordnung.szenenStart[i] ?? 0)));
+for (let i = 1; i < starts.length; i++) starts[i] = Math.max(starts[i], starts[i - 1]);
 const szenen = daten.szenen.map((s, i) => ({
   titel: s.titel,
   text: teile[i],
   start: +starts[i].toFixed(2),
   ende: +(i + 1 < teile.length ? starts[i + 1] : dauer).toFixed(2),
 }));
-const woerter = [];
-let w = null;
-al.characters.forEach((ch, k) => {
-  if (/\s/.test(ch)) {
-    if (w) {
-      woerter.push(w);
-      w = null;
-    }
-    return;
-  }
-  if (!w) w = { text: '', start: zS[k], end: zE[k] };
-  w.text += ch;
-  w.end = zE[k];
-});
-if (w) woerter.push(w);
+const woerter = zuordnung.woerter.map((w) => ({ text: w.text, start: zeit(w.start), end: zeit(w.end) }));
 
 // 2) Screenshot der Tool-Website (optional)
 let screenshot;
@@ -126,7 +104,7 @@ const props = {
   fokus,
   screenshot,
   aufnahme,
-  audio: 'stimme.mp3',
+  audio: audioDatei,
   szenen,
   woerter,
   dauer,
@@ -150,6 +128,7 @@ await renderMedia({
   outputLocation: 'out/reel.mp4',
   inputProps: props,
   crf: 17,
+  scale: Number(process.env.RENDER_SKALA || 1), // nur für schnelle Tests in der Cloud
   audioBitrate: '192k',
 });
 console.log('Fertig:', dauer, 's @', composition.fps, 'fps');
