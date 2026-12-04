@@ -72,21 +72,33 @@ export async function aufnehmen({ url, woerter = [], tool = '', ziel, limitMs = 
     await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
     await warte(800);
 
-    // Cookie-Hinweis: ablehnen oder schließen (auch in iframes), danach alles Übrige ausblenden
+    // v72: Startstelle merken (oben, außer die Adresse zeigt mit #anker auf einen Abschnitt)
+    const anker = await page.evaluate(() => (location.hash ? Math.round(scrollY) : 0)).catch(() => 0);
+
+    // Cookie-Hinweis: ablehnen oder schließen (auch in iframes), danach alles Übrige ausblenden.
+    // v72: nur Knöpfe, die schon im Bild liegen und zu einem Hinweis-Fenster gehören. Ein Klick auf
+    // einen Knopf außerhalb des Bildes scrollt die Seite dorthin (so landete die Aufnahme am 02.12.
+    // in der Fußzeile von elevenlabs.io).
     let cookie = '-';
     for (const muster of [ABLEHNEN, SCHLIESSEN]) {
       if (cookie !== '-') break;
       for (const frame of page.frames()) {
-        const knopf = frame.getByRole('button', { name: muster }).first();
-        if (await knopf.isVisible({ timeout: 300 }).catch(() => false)) {
-          await knopf.click({ timeout: 1500 }).catch(() => {});
+        const alle = frame.getByRole('button', { name: muster });
+        const anzahl = Math.min(4, await alle.count().catch(() => 0));
+        for (let i = 0; i < anzahl && cookie === '-'; i++) {
+          const knopf = alle.nth(i);
+          if (!(await knopf.isVisible({ timeout: 300 }).catch(() => false))) continue;
+          if (!(await imBild(knopf)) || !(await inHinweis(knopf, frame !== page.mainFrame()))) continue;
+          await knopf.click({ timeout: 1500, noWaitAfter: true }).catch(() => {});
           cookie = muster === ABLEHNEN ? 'abgelehnt' : 'geschlossen';
-          break;
         }
+        if (cookie !== '-') break;
       }
     }
     await page.addStyleTag({ content: COOKIE_CSS }).catch(() => {});
     await warte(600);
+    // v72: neu geöffnete Fenster schließen, die Aufnahme bleibt auf der Ausgangsseite
+    for (const p of context.pages()) if (p !== page) await p.close().catch(() => {});
 
     // Nur die offizielle Website, keine Login-, Prüf- oder leere Seite
     const pruefe = async () => {
@@ -141,6 +153,19 @@ export async function aufnehmen({ url, woerter = [], tool = '', ziel, limitMs = 
       await context.close();
       return null;
     }
+
+    // v72: Aufnahme beginnt immer an der Startstelle (oben bzw. am #anker), nie in der Fußzeile.
+    // Ein Fokus (z. B. Newsletter-Feld unten) wird gelöst, sonst springt die Seite wieder hin.
+    let masse = await seitenMasse(page);
+    const startY = Math.min(anker, masse.grenze);
+    await page
+      .evaluate((y) => {
+        document.activeElement?.blur?.();
+        window.scrollTo({ top: y, left: 0, behavior: 'instant' });
+      }, startY)
+      .catch(() => {});
+    await warte(350);
+    masse = await seitenMasse(page);
 
     // Standbild der sauberen Seite (Ersatz, falls n8n keinen Screenshot liefert)
     const bild = 'aufnahme-bild.png';
@@ -214,24 +239,56 @@ export async function aufnehmen({ url, woerter = [], tool = '', ziel, limitMs = 
       await merkeSpalte();
     };
 
+    // v72: Scrollen nur im Hauptbereich, nie bis in die Fußzeile. Liegt weiter unten eine echte
+    // Oberfläche (Eingabefeld, Demo-Video, großes Bild der App), fährt die Seite genau dorthin.
+    // Ist kein Platz mehr, bleibt die Seite stehen und nur die Maus bewegt sich (die Vorlage zoomt mit).
+    const gescrollt = [];
+    const scrolleKlug = async (standard, ms) => {
+      masse = await seitenMasse(page);
+      const y0 = await page.evaluate(() => scrollY).catch(() => 0);
+      let dy = standard;
+      let wohin = 'weiter';
+      if (masse.innen) {
+        // Seite scrollt in einem inneren Bereich (Chat-Apps): wie bisher, ohne Fußzeilen-Messung
+        await scrolle(dy, ms);
+        gescrollt.push(`${dy} innen`);
+        return true;
+      }
+      const ob = await findeOberflaeche(page, masse.fussTop);
+      if (ob) {
+        dy = Math.round(ob.mitte - HOEHE * 0.45);
+        wohin = ob.art;
+      }
+      dy = Math.round(Math.min(dy, masse.grenze - y0, 700));
+      if (dy < 60) {
+        gescrollt.push('0');
+        return false;
+      }
+      await scrolle(dy, ms);
+      gescrollt.push(`${dy} ${wohin}`);
+      return true;
+    };
+
     await warte(650);
     merke();
-    const ziel1 = await findeZiel(page, woerter, undefined, tool);
+    const ziel1 = await findeZiel(page, woerter, undefined, tool, masse.fussTop);
     if (ziel1) await fahre(ziel1.x, ziel1.y, 950);
     else await fahre(BREITE * 0.38, HOEHE * 0.42, 950);
     await merkeSpalte();
     await warte(650);
     merke();
-    await scrolle(340, 1500);
-    await warte(800);
+    const s1 = await scrolleKlug(340, 1500);
+    await warte(s1 ? 800 : 300);
     merke();
-    const ziel2 = await findeZiel(page, woerter, ziel1?.text, tool);
+    const ziel2 = await findeZiel(page, woerter, ziel1?.text, tool, masse.fussTop);
     if (ziel2) await fahre(ziel2.x, ziel2.y, 850);
     else await fahre(BREITE * 0.56, HOEHE * 0.5, 850);
     await merkeSpalte();
     await warte(550);
     merke();
-    await scrolle(300, 1300);
+    const s2 = await scrolleKlug(300, 1300);
+    // ohne Scrollen eine kurze, ruhige Bewegung in der Nähe, damit das Bild nicht steht
+    if (!s2) await fahre(Math.min(BREITE * 0.8, Math.max(BREITE * 0.2, mx + (Math.random() < 0.5 ? -1 : 1) * 90)), Math.min(HOEHE * 0.75, my + 45), 1000);
     await warte(900);
     merke();
     const dauer = +jetzt().toFixed(3);
@@ -281,7 +338,7 @@ export async function aufnehmen({ url, woerter = [], tool = '', ziel, limitMs = 
       spalten: spalten.filter((c) => c.t <= dauerVideo + 0.05),
     };
     console.log(
-      `Bildschirmaufnahme: ${dauerVideo.toFixed(1)} s, ${bilder.length} Bilder, Cookie ${cookie}, Ziele: ${ziel1?.text || '-'} / ${ziel2?.text || '-'}, Spalten ${spalten.map((x) => `${x.l.toFixed(2)}-${x.r.toFixed(2)}`).join(' ')} (${Date.now() - start} ms)`,
+      `Bildschirmaufnahme: ${dauerVideo.toFixed(1)} s, ${bilder.length} Bilder, Cookie ${cookie}, Start ${startY}, Grenze ${masse.innen ? 'innen' : masse.grenze}, Scroll ${gescrollt.join(' / ')}, Ziele: ${ziel1?.text || '-'} / ${ziel2?.text || '-'}, Spalten ${spalten.map((x) => `${x.l.toFixed(2)}-${x.r.toFixed(2)}`).join(' ')} (${Date.now() - start} ms)`,
     );
   } catch (e) {
     console.log('Bildschirmaufnahme fehlgeschlagen:', String(e.message || e).split('\n')[0]);
@@ -304,9 +361,92 @@ const STOPP = new Set(
 );
 const NIE = /anmelden|einloggen|log ?in|sign ?in|sign ?up|registrieren|konto|account|cookie|herunterladen|download|install|kaufen|buy|preise|pricing|abonn|subscribe|datenschutz|privacy|impressum/i;
 
+// v72: Bereiche, in denen die Maus nie ein Ziel sucht (Fußzeile, Menüs, Navigation)
+const AUSSEN = 'footer, [role="contentinfo"], nav, [role="navigation"], [role="menu"], [role="menubar"]';
+
+// v72: Knopf liegt vollständig im sichtbaren Bild (Klick scrollt dann nicht)
+async function imBild(knopf) {
+  const b = await knopf.boundingBox().catch(() => null);
+  return !!b && b.width > 4 && b.height > 4 && b.y >= -2 && b.y + b.height <= HOEHE + 2 && b.x >= -2 && b.x + b.width <= BREITE + 2;
+}
+
+// v72: Knopf gehört zu einem Hinweis-Fenster (fest stehend, Dialog oder als Cookie-Hinweis benannt)
+async function inHinweis(knopf, imIframe) {
+  if (imIframe) return true;
+  return knopf
+    .evaluate((el) => {
+      for (let e = el; e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+        const s = getComputedStyle(e);
+        if (s.position === 'fixed' || s.position === 'sticky') return true;
+        if (e.tagName === 'DIALOG' || /dialog/.test(e.getAttribute('role') || '') || e.getAttribute('aria-modal') === 'true') return true;
+        const name = `${e.id || ''} ${typeof e.className === 'string' ? e.className : ''} ${e.getAttribute('aria-label') || ''}`;
+        if (/cookie|consent|gdpr|cmp|privacy|datenschutz|onetrust|usercentrics|didomi|banner/i.test(name)) return true;
+      }
+      return false;
+    })
+    .catch(() => false);
+}
+
+// v72: Seitenmaße. fussTop = Anfang der Fußzeile (Seitenkoordinate), grenze = weitester Scrollstand,
+// bei dem noch keine Fußzeile im Bild ist. innen = die Seite selbst scrollt nicht (Chat-Apps).
+async function seitenMasse(page) {
+  return page
+    .evaluate(() => {
+      const vh = innerHeight;
+      const H = Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0);
+      let fuss = H;
+      for (const el of document.querySelectorAll('footer, [role="contentinfo"]')) {
+        if (el.closest('article, [role="article"], dialog, [role="dialog"]')) continue;
+        const r = el.getBoundingClientRect();
+        if (r.height < 80 || r.width < innerWidth * 0.5) continue;
+        const top = r.top + scrollY;
+        if (top < H * 0.35) continue; // kleine Fußzeilen weiter oben (z. B. in Karten) zählen nicht
+        fuss = Math.min(fuss, top);
+      }
+      // ohne erkennbare Fußzeile auf langen Seiten das letzte Viertel meiden
+      if (fuss >= H && H > vh * 3) fuss = H * 0.75;
+      return {
+        H: Math.round(H),
+        fussTop: Math.round(fuss),
+        grenze: Math.round(Math.max(0, Math.min(H - vh, fuss - vh))),
+        innen: H - vh < 40,
+      };
+    })
+    .catch(() => ({ H: 0, fussTop: 1e9, grenze: 0, innen: true }));
+}
+
+// v72: nächste echte Oberfläche unterhalb der Bildmitte im Hauptbereich (Eingabefeld, Video,
+// Canvas, großes Bild der App). mitte = Höhe ihrer Mitte relativ zum sichtbaren Bild.
+async function findeOberflaeche(page, fussTop) {
+  return page
+    .evaluate(
+      ({ fussTop, aussen }) => {
+        let best = null;
+        for (const el of document.querySelectorAll('textarea, [contenteditable="true"], input[type="text"], input[type="search"], video, canvas, img')) {
+          if (el.closest(aussen)) continue;
+          const s = getComputedStyle(el);
+          if (s.visibility === 'hidden' || s.display === 'none' || +s.opacity < 0.1) continue;
+          const r = el.getBoundingClientRect();
+          const eingabe = /^(TEXTAREA|INPUT)$/.test(el.tagName) || el.isContentEditable;
+          const gross = eingabe ? r.width >= 300 && r.height >= 36 : r.width >= 360 && r.height >= 200 && r.width < innerWidth * 0.95;
+          if (!gross) continue;
+          if (r.top + scrollY + r.height > fussTop) continue;
+          const mitte = r.top + r.height / 2;
+          if (mitte < innerHeight * 0.6) continue; // schon im Bild oder schon vorbei
+          const punkte = (eingabe ? 3 : el.tagName === 'VIDEO' ? 2.5 : 2) - (mitte / innerHeight) * 0.5;
+          if (!best || punkte > best.punkte) best = { mitte, punkte, art: eingabe ? 'Eingabe' : el.tagName.toLowerCase() };
+        }
+        return best;
+      },
+      { fussTop, aussen: AUSSEN },
+    )
+    .catch(() => null);
+}
+
 // Ziel für die Maus: zuerst ein Knopf oder Link mit einem Wort aus Szenen-Titeln oder Schritten,
-// sonst das Eingabefeld (Chat-Tools), sonst ein Knopf nahe der Bildmitte. Bevorzugt mittig gelegene Ziele.
-async function findeZiel(page, woerter, ausser, tool = '') {
+// sonst das Eingabefeld (Chat-Tools) oder ein großes Bild der Oberfläche, sonst ein Knopf nahe der
+// Bildmitte. Bevorzugt mittig gelegene Ziele. v72: nie in Fußzeile, Navigation oder Menüleiste.
+async function findeZiel(page, woerter, ausser, tool = '', fussTop = 1e9) {
   const toolWoerter = String(tool).toLowerCase().split(/\s+/);
   const begriffe = [
     ...new Set(
@@ -318,20 +458,38 @@ async function findeZiel(page, woerter, ausser, tool = '') {
   ];
   return page
     .evaluate(
-      ({ begriffe, ausser, nie }) => {
+      ({ begriffe, ausser, nie, aussen, fussTop }) => {
         const NIE_RE = new RegExp(nie, 'i');
         const kandidaten = [
           ...document.querySelectorAll(
-            'a, button, [role="button"], [role="tab"], [role="menuitem"], textarea, input[type="text"], input[type="search"], input:not([type]), [contenteditable="true"]',
+            'a, button, [role="button"], [role="tab"], textarea, input[type="text"], input[type="search"], input:not([type]), [contenteditable="true"], video, canvas, img',
           ),
         ];
         let best = null;
         for (const el of kandidaten) {
+          // v72: Fußzeile, Navigation, Menüs und schmale Kopfleisten sind kein Ziel
+          if (el.closest(aussen)) continue;
+          const kopf = el.closest('header, [role="banner"]');
+          if (kopf && kopf.getBoundingClientRect().height < 200) continue;
           const r = el.getBoundingClientRect();
-          if (r.width < 24 || r.height < 14 || r.top < 40 || r.bottom > innerHeight - 40 || r.left < 0 || r.right > innerWidth)
-            continue;
+          if (r.top + scrollY > fussTop - 8) continue;
           const s = getComputedStyle(el);
           if (s.visibility === 'hidden' || s.display === 'none' || +s.opacity < 0.1) continue;
+          // v72: großes Bild oder Video der Oberfläche (darf teilweise außerhalb liegen)
+          if (/^(VIDEO|CANVAS|IMG)$/.test(el.tagName)) {
+            const o = Math.max(r.top, 40);
+            const u = Math.min(r.bottom, innerHeight - 40);
+            if (r.width < 360 || r.width >= innerWidth * 0.95 || u - o < 160 || r.left < -20 || r.right > innerWidth + 20) continue;
+            const bx = r.left + r.width * 0.45;
+            const by = o + (u - o) * 0.45;
+            const mitteB = 1 - Math.min(1, Math.hypot((bx - innerWidth / 2) / (innerWidth / 2), (by - innerHeight / 2) / (innerHeight / 2)));
+            const punkteB = 2.2 + mitteB * 1.5;
+            const textB = `Oberfläche ${el.tagName.toLowerCase()} ${Math.round(r.width)}x${Math.round(r.height)}`;
+            if (textB !== ausser && (!best || punkteB > best.punkte)) best = { x: bx, y: by, text: textB, punkte: punkteB };
+            continue;
+          }
+          if (r.width < 24 || r.height < 14 || r.top < 40 || r.bottom > innerHeight - 40 || r.left < 0 || r.right > innerWidth)
+            continue;
           const eingabe = /^(TEXTAREA|INPUT)$/.test(el.tagName) || el.isContentEditable;
           const t = (
             eingabe
@@ -355,7 +513,7 @@ async function findeZiel(page, woerter, ausser, tool = '') {
         }
         return best;
       },
-      { begriffe, ausser, nie: NIE.source },
+      { begriffe, ausser, nie: NIE.source, aussen: AUSSEN, fussTop },
     )
     .catch(() => null);
 }
