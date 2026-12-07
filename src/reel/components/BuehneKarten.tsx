@@ -238,6 +238,8 @@ type AufnahmeRahmenProps = {
   seit: number;
   /** Aufnahmezeit (s) am Anfang dieses Takts */
   t0: number;
+  /** v58: Aufnahmezeit (s), über die dieser Takt nicht hinausläuft (danach steht das Bild) */
+  t1?: number;
 };
 
 /**
@@ -255,18 +257,30 @@ export const AufnahmeRahmen: React.FC<AufnahmeRahmenProps> = ({
   driftProgress,
   seit,
   t0,
+  t1,
 }) => {
   const { fps } = useVideoConfig();
   const Wv = BUEHNE.b - 2;
   const W = Wv;
   const H = (W * aufn.hoehe) / Math.max(1, aufn.breite);
   const hv = Math.min(BUEHNE.h - BAR - 2, H);
-  const letzte = Math.max(0, Math.floor(aufn.dauer * fps) - 1);
+  const letzte = Math.max(0, Math.floor(Math.min(aufn.dauer, t1 ?? Infinity) * fps) - 1);
   const lokal = Math.min(letzte, Math.max(0, Math.round(t0 * fps) + seit));
   const tRec = lokal / fps;
   // Nah-Takte: die Kamera zieht dem Zeiger weich nach; waagerecht zeigt sie die ganze Textspalte um
   // den Zeiger (v31b), damit weder mittige Überschriften noch linksbündiger Text angeschnitten werden
   const mitMaus = (k: Kamera): Kamera => {
+    // v58: am Eingabefeld folgt die Kamera der Schreibmarke; links nie vor dem Feldanfang
+    if (k.feld && aufn.tippen) {
+      const fd = aufn.tippen.feld;
+      const sicht = Wv / (W * k.z);
+      const mitte = { x: fd.x + Math.min(fd.b, sicht) * 0.5, y: fd.y + fd.h / 2 };
+      const g = aufn.tippen.caret?.length && tRec >= aufn.tippen.start ? glatterCursor(aufn.tippen.caret, tRec) : mitte;
+      // Schreibmarke darf bis rund 80 % nach rechts wandern, erst dann rückt der Ausschnitt nach
+      const x = Math.max(fd.x - 0.03 + sicht / 2, g.x - sicht * 0.3);
+      const y = lerp(g.y, fd.y + fd.h / 2, 0.45);
+      return { ...k, x, y };
+    }
     if (!k.folgen) return k;
     const g = glatterCursor(aufn.cursor, tRec);
     const x = nahMitte(g.x, Wv / (W * k.z), glatteSpalte(aufn.spalten, tRec));
