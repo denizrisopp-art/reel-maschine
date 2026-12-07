@@ -206,3 +206,30 @@ test('v31b: Nah-Ausschnitt zeigt die ganze Textspalte oder beginnt an ihrem link
   assert.ok(a.l > b.l && b.l > c.l && Math.abs(c.l - 0.05) < 1e-9, 'Übergang über rund 0,6 s');
   assert.equal(glatteSpalte(undefined, 1), null);
 });
+
+test('verteileAufnahme (v58): Prompt-Szene zeigt zuerst das Tippen im echten Feld, dann die Karte', () => {
+  const gesamt = reelDuration(sample, REEL_FPS);
+  const { takte } = plane(sample, REEL_FPS, gesamt, true);
+  const caret = Array.from({ length: 40 }, (_, i) => ({ t: 12 + i * 0.1, x: 0.35 + i * 0.008, y: 0.52 }));
+  const aufn = {
+    datei: 'aufnahme.mp4',
+    breite: 1120,
+    hoehe: 780,
+    dauer: 18,
+    cursor: [],
+    tippen: { von: 10, start: 12, ende: 16, feld: { x: 0.33, y: 0.5, b: 0.57, h: 0.07 }, caret },
+  };
+  const neu = verteileAufnahme(takte, aufn, REEL_FPS, true, 7);
+  const feld = neu.filter((t) => t.kam.feld);
+  assert.ok(feld.length >= 1, 'mindestens ein Takt am Eingabefeld');
+  assert.ok(Math.abs(feld[0].clip!.t0 - 11.55) < 0.01, 'beginnt kurz vor dem ersten Anschlag');
+  const karte = neu.filter((t) => t.inhalt === 'prompt' && t.szenenIdx === feld[0].szenenIdx);
+  assert.ok(karte.length >= 1 && karte[0].von >= feld[feld.length - 1].bis, 'Karte folgt nach dem Tippen');
+  assert.ok(karte.every((t) => t.tippVon === undefined), 'Karte tippt nicht ein zweites Mal');
+  const vorher = neu.filter((t) => t.clip && !t.kam.feld && !t.loop && t.von < feld[0].von);
+  assert.ok(vorher.every((t) => (t.clip!.t1 ?? 99) <= 10 + 1e-6), 'frühere Takte zeigen nie das Tippen');
+  const cues = planeSfx(neu, '', [], REEL_FPS, gesamt, caret.map((c) => c.t));
+  assert.ok(cues.filter((c) => c.art.startsWith('key')).length >= 10, 'Tasten-Geräusche zum Tippen');
+  const ohne = verteileAufnahme(takte, { ...aufn, tippen: undefined }, REEL_FPS, true, 7);
+  assert.ok(!ohne.some((t) => t.kam.feld), 'ohne Tippen alles wie bisher');
+});

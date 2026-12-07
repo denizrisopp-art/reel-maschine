@@ -70,6 +70,18 @@ export type Aufnahme = {
   /** v31b: Textspalte rund um den Zeiger (links/rechts als Anteil der Breite), damit der Nah-Ausschnitt nichts anschneidet */
   spalten?: SpaltenPunkt[];
   bild?: string;
+  /** v58: Abschnitt, in dem der Prompt ins echte Eingabefeld getippt wird (Zeiten in s der Aufnahme) */
+  tippen?: TippAbschnitt;
+};
+
+/** v58: Weg zum Feld ab von, Tippen von start bis ende; feld als Anteil des Bildes; caret = Schreibmarke je Taste */
+export type TippAbschnitt = {
+  von: number;
+  start: number;
+  ende: number;
+  feld: { x: number; y: number; b: number; h: number };
+  caret?: CursorPunkt[];
+  text?: string;
 };
 
 export type SpaltenPunkt = { t: number; l: number; r: number };
@@ -113,6 +125,8 @@ export type Kamera = {
   fest?: { u0: number; v0: number };
   /** v31: Kamera folgt in der Bildschirmaufnahme weich dem Mauszeiger */
   folgen?: boolean;
+  /** v58: Kamera nah am Eingabefeld, folgt der Schreibmarke beim Tippen */
+  feld?: boolean;
 };
 
 /** v45: grobe Karte, wo im Screenshot Schrift/Kanten sind (1 = Kante), zum Ausrichten der Zooms */
@@ -141,7 +155,7 @@ export type Takt = {
   beat: number;
   loop?: boolean;
   /** v31: dieser Takt zeigt die Bildschirmaufnahme ab Sekunde t0 */
-  clip?: { t0: number };
+  clip?: { t0: number; t1?: number };
 };
 
 export type WortEintrag = {

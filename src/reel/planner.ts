@@ -816,7 +816,9 @@ export const neueAnsicht = (vor: Takt, t: Takt) =>
   !!t.loop ||
   (t.inhalt === 'schritt' && vor.aktiv !== t.aktiv) ||
   // v31: Wechsel zwischen Bildschirmaufnahme und Standbild ist ein eigener Schnitt
-  (t.inhalt === 'shot' && !!vor.clip !== !!t.clip);
+  (t.inhalt === 'shot' && !!vor.clip !== !!t.clip) ||
+  // v58: Schnitt aufs Eingabefeld (Aufnahme springt zum Tippen)
+  (t.inhalt === 'shot' && !!vor.kam.feld !== !!t.kam.feld);
 
 // ---------- v31: Bildschirmaufnahme der offiziellen Website ----------
 
@@ -917,21 +919,129 @@ export const verteileAufnahme = (
   const zNah = 1.45 + r() * 0.17;
   const totale: Kamera = { z: 1, x: 0.5, y: 0.5, dz: 0.022, dy: 0 };
   const nah: Kamera = { z: +zNah.toFixed(3), x: 0.5, y: 0.5, dz: 0.035, dy: 0, folgen: true };
-  const out = takte.map((t) => ({ ...t }));
+  let out = takte.map((t) => ({ ...t }));
+
+  // v58: Prompt-Takt zuerst im echten Eingabefeld (getippter Abschnitt der Aufnahme), danach die Karte
+  const tipp = tippAbschnitt(aufn);
+  let tippBis = Infinity;
+  let clipEnde = 0;
+  if (tipp) {
+    const umbau = tippTakte(out, tipp, fps, r);
+    if (umbau) {
+      out = umbau.takte;
+      tippBis = umbau.bis;
+      clipEnde = umbau.clipEnde;
+    }
+  }
+  const vorTippen = tipp && Number.isFinite(tippBis) ? tipp.von : aufn.dauer;
+
   let zeit = 0;
   let k = 0;
   for (const t of out) {
-    if (t.inhalt !== 'shot' || t.loop) continue;
+    if (t.inhalt !== 'shot' || t.loop || t.clip) continue;
     const laenge = (t.bis - t.von) / fps;
-    const rest = aufn.dauer - zeit;
-    if (mitBild && rest < Math.min(0.9, laenge * 0.6)) break;
-    t.clip = { t0: +Math.min(zeit, aufn.dauer).toFixed(3) };
+    // Takte nach dem Tippen zeigen den Rest der Aufnahme (Text steht im Feld), davor nur bis zum Weg zum Feld
+    const danach = t.von >= tippBis;
+    if (danach && zeit < clipEnde) zeit = clipEnde;
+    const grenze = danach ? aufn.dauer : vorTippen;
+    const rest = grenze - zeit;
+    if (mitBild && rest < Math.min(0.9, laenge * 0.6)) continue;
+    t.clip = { t0: +Math.min(zeit, Math.max(0, grenze - 1 / fps)).toFixed(3), t1: +grenze.toFixed(3) };
     t.kam = k % 2 === 0 ? totale : nah;
     zeit += laenge;
     k++;
   }
   const erster = out[0];
-  return out.map((t) => (t.loop && erster && erster.clip ? { ...t, clip: { t0: 0 }, kam: erster.kam } : t));
+  return out.map((t) =>
+    t.loop && erster && erster.clip ? { ...t, clip: { t0: 0, t1: erster.clip.t1 }, kam: erster.kam } : t,
+  );
+};
+
+/** v58: gültiger Tipp-Abschnitt (liegt in der Aufnahme, hat ein Feld und dauert mindestens 0,6 s) */
+export const tippAbschnitt = (a?: Aufnahme) => {
+  const t = a?.tippen;
+  if (!a || !t || !t.feld) return undefined;
+  if (!(t.von >= 0 && t.start >= t.von && t.ende > t.start + 0.6 && t.ende <= a.dauer + 0.05)) return undefined;
+  if (!(t.feld.b > 0.05 && t.feld.h > 0)) return undefined;
+  return t;
+};
+
+/** v58: Nah-Kamera aufs Feld; sichtbarer Ausschnitt rund 40 bis 56 % der Seitenbreite, damit der Text groß ist */
+export const feldKamera = (feld: { b: number }, weiter: boolean): Kamera => {
+  const sicht = klemme(feld.b * 0.62, 0.4, 0.56) * (weiter ? 1.28 : 1);
+  return { z: +(1 / sicht).toFixed(3), x: 0.5, y: 0.5, dz: 0.02, dy: 0, feld: true };
+};
+
+/**
+ * v58: Der erste Prompt-Takt mit Tipp-Animation (Prompt-Szene, nicht der Hook) wird geteilt: zuerst
+ * die Aufnahme ab kurz vor dem Tippen (Kamera am Feld, folgt der Schreibmarke), danach die gelbe Karte
+ * mit dem ganzen Prompt (ohne zweites Tippen), Markierung und „Kopiert“. Zu kurze Szenen bleiben wie bisher.
+ */
+const tippTakte = (
+  takte: Takt[],
+  tipp: NonNullable<Aufnahme['tippen']>,
+  fps: number,
+  r: () => number,
+): { takte: Takt[]; bis: number; clipEnde: number } | null => {
+  const i0 = takte.findIndex((t) => t.inhalt === 'prompt' && t.tippVon !== undefined && t.szenenIdx > 0);
+  if (i0 < 0) return null;
+  const erst = takte[i0];
+  let i1 = i0;
+  while (i1 + 1 < takte.length && takte[i1 + 1].inhalt === 'prompt' && takte[i1 + 1].szenenIdx === erst.szenenIdx) i1++;
+  const a0 = erst.von;
+  const b0 = takte[i1].bis;
+  const L = b0 - a0;
+  if (L < Math.round(2.6 * fps)) return null;
+  const t0 = Math.max(tipp.von, tipp.start - 0.45);
+  const verfuegbar = tipp.ende + 0.55 - t0;
+  const shot = Math.round(klemme(Math.min(verfuegbar, L / fps - 1.6), 1.2, 4.6) * fps);
+  if (shot < Math.round(1.2 * fps)) return null;
+  const sMitte = a0 + shot;
+  const neu: Takt[] = [];
+  // Aufnahme-Takte (höchstens rund 1,6 s je Takt, Kamera wechselt zwischen etwas weiter und ganz nah)
+  const anz = Math.max(1, Math.ceil(shot / (1.6 * fps)));
+  let v = a0;
+  for (let j = 0; j < anz; j++) {
+    const b = j === anz - 1 ? sMitte : Math.round(a0 + (shot * (j + 1)) / anz + (r() - 0.5) * 0.2 * fps);
+    neu.push({
+      von: v,
+      bis: b,
+      inhalt: 'shot',
+      // weiter (ganze Zeile) und ganz nah im Wechsel, der letzte Takt zeigt möglichst die ganze getippte Zeile
+      kam: feldKamera(tipp.feld, j % 2 === 0),
+      oben: erst.oben,
+      szenenIdx: erst.szenenIdx,
+      beat: j,
+      clip: { t0: +(t0 + (v - a0) / fps).toFixed(3) },
+    });
+    v = b;
+  }
+  // Karte: kurz ganz stehen lassen, dann markieren und kopieren
+  const c1 = Math.min(b0, sMitte + Math.round(0.45 * fps));
+  if (c1 > sMitte) {
+    neu.push({ von: sMitte, bis: c1, inhalt: 'prompt', kam: erst.kam, oben: erst.oben, szenenIdx: erst.szenenIdx, beat: anz });
+  }
+  const kopiertAb = c1 + Math.round(0.55 * fps) < b0 - Math.round(0.2 * fps) ? c1 + Math.round(0.55 * fps) : undefined;
+  const rest = b0 - c1;
+  const teileK = Math.max(1, Math.ceil(rest / (1.65 * fps)));
+  let w = c1;
+  for (let j = 0; j < teileK && rest > 0; j++) {
+    const b = j === teileK - 1 ? b0 : Math.round(c1 + (rest * (j + 1)) / teileK);
+    neu.push({
+      von: w,
+      bis: b,
+      inhalt: 'prompt',
+      kam: erst.kam,
+      markieren: true,
+      kopiertAb,
+      oben: erst.oben,
+      szenenIdx: erst.szenenIdx,
+      beat: anz + 1 + j,
+    });
+    w = b;
+  }
+  const clipEnde = +(t0 + shot / fps).toFixed(3);
+  return { takte: [...takte.slice(0, i0), ...neu, ...takte.slice(i1 + 1)], bis: sMitte, clipEnde };
 };
 
 // Deterministic studio SFX cues synced to visual cuts, typing cadence, copy click & share
@@ -941,10 +1051,12 @@ export const planeSfx = (
   kurve: number[],
   fps: number,
   gesamt: number,
+  tasten: number[] = [],
 ): SfxCue[] => {
   const cues: SfxCue[] = [];
   let copyScheduled = false;
   let typedScheduled = false;
+  let letzteTaste = -999;
 
   takte.forEach((t, i) => {
     const vor = i > 0 ? takte[i - 1] : undefined;
@@ -968,6 +1080,18 @@ export const planeSfx = (
       cues.push({ frame: t.von + Math.round(0.05 * fps), art: 'pop', volume: 0.18 });
     } else if (i > 0 && t.inhalt === 'teilen' && t.beat > 0 && t.von < gesamt - 4) {
       cues.push({ frame: t.von, art: 'send', volume: 0.18 });
+    }
+
+    // v58: Tippen im echten Eingabefeld: Tasten genau zu den aufgenommenen Anschlägen
+    if (t.inhalt === 'shot' && t.kam.feld && t.clip && tasten.length) {
+      const minGap = Math.max(3, Math.round(0.07 * fps));
+      tasten.forEach((ts, idx) => {
+        const kf = t.von + Math.round((ts - t.clip!.t0) * fps);
+        if (kf < t.von || kf >= t.bis || kf >= gesamt - 4 || kf - letzteTaste < minGap) return;
+        const art = (['key1', 'key2', 'key3'] as const)[(idx * 7 + 3) % 3];
+        cues.push({ frame: kf, art, volume: 0.1 + ((idx * 5) % 3) * 0.018 });
+        letzteTaste = kf;
+      });
     }
 
     // Organic soft mechanical keystrokes synchronized to the typing curve (throttled ~100ms min gap)
