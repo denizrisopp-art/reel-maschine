@@ -118,9 +118,11 @@ export const Reel: React.FC<ReelProps> = (p) => {
   const zeile = useMemo(() => povZeile(p), [p]);
   // v51: Ausrichtung der großen Schritt-Karte wechselt je Reel (links oder mittig)
   const kartenMittig = hash(`${p.tool}|${p.toolUrl}|mittig`) % 2 === 1;
+  // v58: Tasten-Geräusche auch für das Tippen im echten Eingabefeld (Zeiten aus der Aufnahme)
+  const tasten = useMemo(() => (aufn?.tippen?.caret || []).map((c) => c.t), [aufn]);
   const sfxCues = useMemo(
-    () => planeSfx(takte, pf.text, kurve, fps, durationInFrames),
-    [takte, pf.text, kurve, fps, durationInFrames],
+    () => planeSfx(takte, pf.text, kurve, fps, durationInFrames, tasten),
+    [takte, pf.text, kurve, fps, durationInFrames, tasten],
   );
 
   let ti = takte.findIndex((t) => f >= t.von && f < t.bis);
@@ -155,7 +157,9 @@ export const Reel: React.FC<ReelProps> = (p) => {
       vor.inhalt !== takt.inhalt ||
       !!takt.loop ||
       (takt.inhalt === 'schritt' && vor.aktiv !== takt.aktiv) ||
-      (takt.inhalt === 'shot' && !!vor.clip !== !!takt.clip));
+      (takt.inhalt === 'shot' && !!vor.clip !== !!takt.clip) ||
+      // v58: Schnitt aufs Eingabefeld (Aufnahme springt zum Tippen) ist eine neue Ansicht
+      (takt.inhalt === 'shot' && !!vor.kam.feld !== !!takt.kam.feld));
   const kartenWechsel =
     neu && !!vor && !takt.loop && /^(liste|schritt)$/.test(vor.inhalt) && /^(liste|schritt)$/.test(takt.inhalt);
   const seit = f - takt.von;
@@ -191,6 +195,7 @@ export const Reel: React.FC<ReelProps> = (p) => {
         driftProgress={driftProgress}
         seit={seit}
         t0={takt.clip.t0}
+        t1={takt.clip.t1}
       />
     );
   } else if (takt.inhalt === 'shot' && shot && masse) {
