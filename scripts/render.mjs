@@ -79,7 +79,10 @@ if (daten.toolUrl && process.env.AUFNAHME !== 'aus') {
       ...daten.szenen.map((s) => s.titel),
       ...(Array.isArray(daten.schritte) ? daten.schritte : []),
     ];
-    aufnahme = (await aufnehmen({ url: daten.toolUrl, woerter: begriffe, tool: daten.tool, ziel: pub })) || undefined;
+    // v58: Anfang des Prompts wird ins echte Eingabefeld der Website getippt (nie abgeschickt)
+    aufnahme =
+      (await aufnehmen({ url: daten.toolUrl, woerter: begriffe, tool: daten.tool, ziel: pub, prompt: daten.promptText || '' })) ||
+      undefined;
   } catch (e) {
     console.log('Bildschirmaufnahme übersprungen:', e.message);
   }
