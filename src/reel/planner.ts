@@ -388,7 +388,7 @@ export const plane = (p: ReelProps, fps: number, gesamt: number, hatShot: boolea
 
   if (n === 1) {
     const sauber = normalizeTakte(takte, gesamt);
-    return { takte: sauber, pIdx, szenenGrenzen: von };
+    return { takte: sauber, pIdx, szenenGrenzen: von, senden: undefined as Senden | undefined };
   }
 
   // 2) Middle step scenes
@@ -401,6 +401,7 @@ export const plane = (p: ReelProps, fps: number, gesamt: number, hatShot: boolea
 
   // 3) Prompt typing -> highlight sweep -> cursor click "Kopiert"
   const promptBisSchluss = pIdx > 0 && pIdx >= letzte - 1;
+  let kopiertAbPrompt: number | undefined;
   if (pIdx > 0) {
     const a0 = von[pIdx];
     const b0 = promptBisSchluss ? cue : bis(pIdx);
@@ -409,6 +410,7 @@ export const plane = (p: ReelProps, fps: number, gesamt: number, hatShot: boolea
     const tipp = Math.round(klemme(pf.text.length / 58, 0.85, 2.2) * fps);
     const erst = Math.min(b0, a0 + tipp + Math.round(0.32 * fps));
     const kopiertAb = erst + Math.round(0.55 * fps);
+    kopiertAbPrompt = kopiertAb;
     if (erst > a0) {
       takte.push({
         von: a0,
@@ -456,25 +458,50 @@ export const plane = (p: ReelProps, fps: number, gesamt: number, hatShot: boolea
 
   takte.sort((x, y) => x.von - y.von);
 
-  // 4) Share outro
-  teile(cue, loopVon).forEach(([a, b], j) =>
-    takte.push({
-      von: a,
-      bis: b,
-      inhalt: 'teilen',
-      kam: TOTAL,
-      oben: oben(letzte),
-      szenenIdx: letzte,
-      beat: j,
-    }),
-  );
+  // 4) v54: Ende ohne Symbol-Schablone. Statt der immer gleichen Papierflieger-Karte läuft echter
+  // Inhalt weiter (mit Website: das echte Tool, sonst die kopierte Prompt-Karte bzw. der Ablauf), und
+  // darauf tippt der Mauszeiger einen kleinen „Senden“-Knopf an (Reel.tsx, SendenKnopf).
+  const endeO = oben(letzte);
+  const letzterSchritt = Math.max(0, (nr[letzte - 1] || listeTexte.length) - 1);
+  teile(cue, loopVon).forEach(([a, b], j) => {
+    if (!hatShot && promptBisSchluss && pIdx > 0) {
+      takte.push({
+        von: a,
+        bis: b,
+        inhalt: 'prompt',
+        kam: TOTAL,
+        // ruhig: kopierter Prompt ohne erneutes Markieren, Bewegung kommt vom Zeiger auf „Senden“
+        kopiertAb: kopiertAbPrompt,
+        oben: endeO,
+        szenenIdx: letzte,
+        tippVon: von[pIdx],
+        beat: j + 1,
+      });
+    } else {
+      takte.push(bildTakt(a, b, letzte, endeO, j + 1, letzterSchritt, !hatShot && schritte.length > 0));
+    }
+  });
+  const senden: Senden | undefined =
+    cue < loopVon && loopVon - cue >= Math.round(0.6 * fps)
+      ? { von: cue, bis: loopVon, rechts: hash(`${p.tool}|${p.toolUrl}|senden`) % 2 === 0 }
+      : undefined;
 
   // 5) Seamless loop back to opening frame
   if (loopVon < gesamt && takte.length > 0) {
     takte.push({ ...takte[0], von: loopVon, bis: gesamt, loop: true });
   }
 
-  return { takte: normalizeTakte(takte, gesamt), pIdx, szenenGrenzen: von };
+  return { takte: normalizeTakte(takte, gesamt), pIdx, szenenGrenzen: von, senden };
+};
+
+/** v54: Zeitfenster für den „Senden“-Knopf am Ende (Bilder), Seite je Reel aus dem Hash */
+export type Senden = { von: number; bis: number; rechts: boolean };
+
+/** v54: Wann der Zeiger den Knopf antippt: kurz zögern, dann Klick (Bilder ab senden.von) */
+export const sendenKlick = (s: Senden, fps: number) => {
+  const L = s.bis - s.von;
+  const ziel = Math.round(0.62 * fps) + (s.rechts ? 2 : 0);
+  return s.von + Math.max(Math.round(0.3 * fps), Math.min(ziel, L - Math.round(0.35 * fps)));
 };
 
 const normalizeTakte = (takte: Takt[], gesamt: number): Takt[] => {
@@ -1052,6 +1079,7 @@ export const planeSfx = (
   fps: number,
   gesamt: number,
   tasten: number[] = [],
+  senden?: Senden,
 ): SfxCue[] => {
   const cues: SfxCue[] = [];
   let copyScheduled = false;
@@ -1129,6 +1157,14 @@ export const planeSfx = (
     }
   });
 
+  // v54: Klick auf den „Senden“-Knopf am Ende, synchron zum Tipp des Zeigers
+  if (senden) {
+    const k = sendenKlick(senden, fps);
+    if (k < gesamt - 4) {
+      cues.push({ frame: k, art: 'copy', volume: 0.2 });
+      cues.push({ frame: k + 2, art: 'send', volume: 0.12 });
+    }
+  }
   return cues.sort((a, b) => a.frame - b.frame);
 };
 
