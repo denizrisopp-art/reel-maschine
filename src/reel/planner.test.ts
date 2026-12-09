@@ -56,7 +56,7 @@ test('gruppiere preserves per-word timestamps and aktivesWortIndex tracks speech
 
 test('plane produces a gapless, non-overlapping timeline from 0 to gesamt', () => {
   const gesamt = reelDuration(sample, REEL_FPS);
-  const { takte, pIdx } = plane(sample, REEL_FPS, gesamt, false);
+  const { takte, pIdx, senden } = plane(sample, REEL_FPS, gesamt, false);
   assert.ok(takte.length >= 6);
   assert.equal(pIdx, 2);
   assert.equal(takte[0].von, 0);
@@ -69,7 +69,9 @@ test('plane produces a gapless, non-overlapping timeline from 0 to gesamt', () =
     }
   }
   assert.ok(takte.some((t) => t.inhalt === 'prompt' && t.kopiertAb !== undefined));
-  assert.ok(takte.some((t) => t.inhalt === 'teilen'));
+  // v54: keine Papierflieger-Karte mehr, das Ende zeigt echten Inhalt plus „Senden“-Knopf
+  assert.ok(!takte.some((t) => t.inhalt === 'teilen'));
+  assert.ok(senden && senden.bis > senden.von);
   assert.equal(takte[takte.length - 1].loop, true);
 });
 
@@ -98,10 +100,10 @@ test('kameraPx strictly clamps transform within screenshot boundaries even with 
 
 test('planeSfx generates bounded cues including typing and copy confirmation', () => {
   const gesamt = reelDuration(sample, REEL_FPS);
-  const { takte } = plane(sample, REEL_FPS, gesamt, false);
+  const { takte, senden } = plane(sample, REEL_FPS, gesamt, false);
   const pf = promptForm(sample.promptText || '');
   const kurve = tippKurve(pf.text, 42);
-  const cues = planeSfx(takte, pf.text, kurve, REEL_FPS, gesamt);
+  const cues = planeSfx(takte, pf.text, kurve, REEL_FPS, gesamt, [], senden);
 
   assert.ok(cues.length >= 5);
   assert.ok(cues.some((c) => c.art === 'copy'));
