@@ -317,10 +317,20 @@ export async function aufnehmen({ url, woerter = [], tool = '', ziel, limitMs = 
       try {
         const urlVorher = page.url().split('#')[0];
         let fr = await feldRahmen(page);
-        if (fr && !masse.innen && (fr.top < 50 || fr.bottom > HOEHE - 30)) {
-          // Feld liegt nach dem Scrollen außerhalb: ruhig zurückscrollen
+        if (fr && (fr.top < 50 || fr.bottom > HOEHE - 30)) {
+          // Feld liegt nach dem Scrollen außerhalb: ruhig zurückscrollen (Mausrad wirkt auch in
+          // Seiten, die nur innen scrollen, z. B. meta.ai)
           await scrolle(Math.round(fr.top + fr.height / 2 - HOEHE * 0.45), 900);
           await warte(300);
+          fr = await feldRahmen(page);
+        }
+        if (fr && (fr.top < 24 || fr.bottom > HOEHE - 6)) {
+          // Mausrad hat nicht gereicht (anderer Scrollbereich unter der Maus): weich ins Bild holen
+          await page
+            .evaluate(() => document.querySelector('[data-reel-feld]')?.scrollIntoView({ block: 'center', behavior: 'smooth' }))
+            .catch(() => {});
+          await warte(900);
+          merke();
           fr = await feldRahmen(page);
         }
         if (!fr || fr.top < 24 || fr.bottom > HOEHE - 6) throw new Error('Feld nicht im Bild');
