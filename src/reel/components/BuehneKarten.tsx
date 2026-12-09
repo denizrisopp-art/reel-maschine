@@ -1,5 +1,5 @@
 import React from 'react';
-import { Freeze, Img, OffthreadVideo, spring, useCurrentFrame, useVideoConfig } from 'remotion';
+import { AbsoluteFill, Freeze, Img, OffthreadVideo, spring, useCurrentFrame, useVideoConfig } from 'remotion';
 import { monoFontFamily } from '../../fonts';
 import { cleanDomain, cursorBei, glatteSpalte, glatterCursor, kameraPx, klemme, lerp, nahMitte, shotGeometrie } from '../planner';
 import { Aufnahme, BAR, BildMasse, BUEHNE, C, Kamera } from '../types';
@@ -810,91 +810,89 @@ export const FokusKarte: React.FC<FokusKarteProps> = ({
   );
 };
 
-const Flieger: React.FC<{ style: React.CSSProperties }> = ({ style }) => (
-  <svg width="240" height="240" viewBox="0 0 24 24" style={{ position: 'absolute', ...style }}>
-    <path
-      d="M21.5 2.5 L2.8 10.2 L10.2 13.6 L13.6 21.2 Z M21.5 2.5 L10.2 13.6"
-      fill="rgba(255,255,255,0.05)"
-      stroke={C.ink}
-      strokeWidth="1.35"
-      strokeLinejoin="round"
-      strokeLinecap="round"
-    />
-  </svg>
-);
-
-export const TeilenSzene: React.FC<{ seit: number; beat: number }> = ({ seit, beat }) => {
+/**
+ * v54: Ende ohne Symbol-Schablone. Statt der großen Papierflieger-Karte liegt auf dem echten Inhalt
+ * ein kleiner „Senden“-Knopf (unten in der Bühne, Seite je Reel), den der Zeiger auf leicht gebogener
+ * Bahn ansteuert, kurz zögert und antippt. Bleibt im sicheren Bereich (rechts höchstens x 920).
+ */
+export const SendenKnopf: React.FC<{ seit: number; klick: number; dauer: number; rechts: boolean }> = ({
+  seit,
+  klick,
+  dauer,
+  rechts,
+}) => {
   const { fps } = useVideoConfig();
-  const rein = spring({
-    frame: seit - (beat > 0 ? Math.round(0.18 * fps) : 0),
-    fps,
-    config: { damping: 14, stiffness: 155, mass: 0.72 },
-  });
-  const raus =
-    beat > 0 ? spring({ frame: seit, fps, config: { damping: 22, stiffness: 115 } }) : 1;
-  const trail = klemme(rein, 0, 1);
-  const pathLen = 360;
+  const ein = spring({ frame: seit, fps, config: { damping: 18, stiffness: 170, mass: 0.7 } });
+  const B = 268;
+  const H = 88;
+  const left = rechts ? 920 - B : BUEHNE.x + 28;
+  const top = BUEHNE.y + BUEHNE.h - H - 26;
+  // Zeiger: Anflug auf gebogener Bahn, kurzes Zögern vor dem Klick, danach weg
+  const zoegern = Math.round(0.17 * fps);
+  const a0 = Math.max(0, klick - zoegern - Math.round(0.42 * fps));
+  const a1 = Math.max(a0 + 1, klick - zoegern);
+  const u = klemme((seit - a0) / (a1 - a0), 0, 1);
+  const e = 1 - Math.pow(1 - u, 3);
+  const zx = left + 62;
+  const zy = top + H / 2 + 4;
+  const sx = rechts ? zx - 300 : zx + 330;
+  const sy = zy - 250;
+  const kx = rechts ? zx - 40 : zx + 70; // Kontrollpunkt: Bahn biegt sich wie von Hand
+  const ky = zy - 210;
+  const bx = (1 - e) * (1 - e) * sx + 2 * (1 - e) * e * kx + e * e * zx;
+  const by = (1 - e) * (1 - e) * sy + 2 * (1 - e) * e * ky + e * e * zy;
+  // Zögern: winziges Nachjustieren statt Stillstand
+  const nach = seit >= a1 && seit < klick ? Math.sin(((seit - a1) / zoegern) * Math.PI) : 0;
+  const weg = klemme((seit - klick - Math.round(0.28 * fps)) / Math.round(0.3 * fps), 0, 1);
+  const cx = bx + nach * (rechts ? -5 : 4) + weg * 34;
+  const cy = by + nach * 3 + weg * 42;
+  const zeigerDeck = klemme((seit - a0) / 4, 0, 1) * (1 - weg);
+  const pressFrames = Math.round(0.16 * fps);
+  const press =
+    seit >= klick - 2 && seit < klick + pressFrames ? Math.sin(((seit - klick + 2) / (pressFrames + 2)) * Math.PI) : 0;
+  const gesendet = seit >= klick ? spring({ frame: seit - klick, fps, config: { damping: 18, stiffness: 220 } }) : 0;
+  const aus = klemme((dauer - seit) / 4, 0, 1);
 
   return (
-    <div
-      style={{
-        position: 'relative',
-        width: BUEHNE.b,
-        height: 440,
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-      }}
-    >
-      {/* Dynamic curved flight trail terminating cleanly behind the centered paper plane's rear notch */}
-      <svg
-        width="872"
-        height="440"
-        viewBox="0 0 872 440"
-        fill="none"
-        style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}
-      >
-        <path
-          d="M 155 348 Q 275 318 338 258 T 418 222"
-          stroke={C.accent}
-          strokeWidth="3"
-          strokeLinecap="round"
-          strokeDasharray="10 14"
-          strokeDashoffset={pathLen * (1 - trail)}
-          opacity={0.52 * trail}
-        />
-      </svg>
-
-      {beat > 0 && raus < 0.97 && (
-        <Flieger
-          style={{
-            transform: `translate(${raus * 270}px, ${-raus * 290}px) rotate(${raus * 14}deg)`,
-            opacity: 1 - raus,
-          }}
-        />
-      )}
-      <Flieger
-        style={{
-          transform: `translate(${(1 - rein) * -75}px, ${(1 - rein) * 75}px) scale(${0.58 + 0.42 * rein})`,
-          opacity: klemme(rein * 1.7, 0, 1),
-        }}
-      />
-
+    <AbsoluteFill style={{ pointerEvents: 'none', zIndex: 15 }}>
       <div
         style={{
           position: 'absolute',
-          bottom: 10,
-          fontFamily: monoFontFamily,
-          fontSize: 23,
-          fontWeight: 600,
-          letterSpacing: 1.2,
-          color: C.muted,
-          opacity: klemme(rein * 1.4, 0, 1),
+          left,
+          top,
+          width: B,
+          height: H,
+          boxSizing: 'border-box',
+          borderRadius: H / 2,
+          background: 'rgba(24,24,30,0.94)',
+          border: `2px solid ${gesendet > 0.5 ? 'rgba(247,247,248,0.82)' : C.lineStrong}`,
+          boxShadow: '0 14px 34px rgba(0,0,0,0.5)',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 18,
+          paddingLeft: 30,
+          opacity: klemme(ein * 1.6, 0, 1) * aus,
+          transform: `translateY(${(1 - ein) * 34}px) scale(${1 - press * 0.05})`,
         }}
       >
-        TEILEN · SPEICHERN
+        <svg
+          width="40"
+          height="40"
+          viewBox="0 0 24 24"
+          fill="none"
+          style={{ transform: `translate(${gesendet * 5}px, ${-gesendet * 5}px)` }}
+        >
+          <path
+            d="M21.5 2.5 L2.8 10.2 L10.2 13.6 L13.6 21.2 Z M21.5 2.5 L10.2 13.6"
+            stroke={C.ink}
+            strokeWidth="1.9"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+        </svg>
+        <div style={{ fontWeight: 700, fontSize: 36, letterSpacing: -0.6, color: C.ink }}>Senden</div>
       </div>
-    </div>
+      <Zeiger x={cx} y={cy} opacity={zeigerDeck * aus} press={press} />
+    </AbsoluteFill>
   );
 };
