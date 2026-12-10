@@ -21,6 +21,11 @@ const ABLEHNEN =
 const SCHLIESSEN = /^(schließen|close|×|✕|x|dismiss|später|not now|nein danke|no thanks)$/i;
 const SPERRE =
   /captcha|verify you are human|are you a robot|access denied|attention required|just a moment|checking your browser|unusual traffic|bestätigen sie, dass sie ein mensch|zugriff verweigert|enable javascript and cookies/i;
+// v76: Sperr- und Bot-Prüfseiten (z. B. Cloudflare-Seite von canva.com am 07.12.: „Du kannst bald
+// wieder designen“, Ray ID, Prüfkästchen im iframe). Nie anklicken, sondern verwerfen.
+const SPERRE_V76 =
+  /ray id|cloudflare|performing security verification|security (check|verification)|sicherheitsüberprüfung|verifying you are human|bot (protection|detection)|request (was )?blocked|zugriff (wurde )?blockiert|you have been blocked|sorry, you have been blocked|du kannst bald wieder|too many requests|zu viele anfragen|please wait while we verify|ddos protection/i;
+const PRUEF_FRAME = /challenges\.cloudflare\.com|turnstile|hcaptcha\.com|recaptcha|geo\.captcha-delivery\.com|arkoselabs|perimeterx|px-captcha/i;
 const LOGIN_PFAD = /\/(login|log-in|signin|sign-in|sign_in|auth|anmelden|account\/login|sso)(\/|$|\?)/i;
 const LOGIN_WORT = /(anmelden|einloggen|log in|login|sign in|registrieren|sign up|konto erstellen|create account|weiter mit google|continue with google)/i;
 const COOKIE_CSS = `#onetrust-banner-sdk,#onetrust-consent-sdk,#CybotCookiebotDialog,#usercentrics-root,#usercentrics-cmp-ui,#cookiebanner,#cookie-banner,#cookie-consent,.cc-window,.cookie-banner,.cookie-consent,.cky-consent-container,#didomi-host,#truste-consent-track,.osano-cm-window,[id^="sp_message_container"],[class*="CookieBanner"],[class*="cookie-banner"],[class*="cookieBanner"],[aria-label*="cookie" i][role="dialog"],[aria-label*="cookie" i][role="region"],[aria-label*="cookie" i][role="alertdialog"]{display:none!important}`;
@@ -82,7 +87,11 @@ export async function aufnehmen({ url, woerter = [], tool = '', ziel, limitMs = 
       extraHTTPHeaders: { 'Accept-Language': 'de-DE,de;q=0.9,en;q=0.6' },
     });
     const page = await context.newPage();
-    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+    const antwort = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+    // v76: Sperr-Antwort des Servers (403/429/503 mit Bot-Schutz) gleich merken
+    const httpStatus = antwort ? antwort.status() : 0;
+    const httpKopf = antwort ? await antwort.allHeaders().catch(() => ({})) : {};
+    const botSchutz = !!(httpKopf['cf-ray'] || httpKopf['cf-mitigated'] || /cloudflare|akamai|ddos-guard/i.test(httpKopf.server || ''));
     await page.waitForLoadState('load', { timeout: 8000 }).catch(() => {});
     await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
     await warte(800);
@@ -142,15 +151,25 @@ export async function aufnehmen({ url, woerter = [], tool = '', ziel, limitMs = 
             if (sichtbar(el)) elemente++;
             if (elemente > 400) break;
           }
-          return { text: document.body?.innerText || '', pw, dialog, elemente };
+          // v76: freie Eingabe sichtbar? (Chat-Tools haben wenig Text, sind aber keine Sperrseite)
+          const eingabe = [...document.querySelectorAll('textarea,[contenteditable="true"],input[type="text"],input:not([type])')].some(sichtbar);
+          return { text: document.body?.innerText || '', pw, dialog, elemente, eingabe };
         })
-        .catch(() => ({ text: '', pw: false, dialog: '', elemente: 0 }));
+        .catch(() => ({ text: '', pw: false, dialog: '', elemente: 0, eingabe: false }));
       if (wurzel(host) !== wurzel(sollHost)) return `fremde Domain ${host}`;
       if (LOGIN_PFAD.test(new URL(page.url()).pathname)) return 'Login-Seite';
       if (info.pw) return 'Passwortfeld sichtbar';
       if (info.dialog && LOGIN_WORT.test(info.dialog)) return 'Login-Fenster';
       if (info.dialog) return 'Fenster über der Seite';
       if (SPERRE.test(info.text.slice(0, 3000))) return 'Prüfseite';
+      // v76: Sperrseite erkennen (Text, Prüf-iframe, Server-Antwort), Seite wird nie angeklickt
+      // Sperrseiten sind kurz; lange Seiten (z. B. mit unsichtbarem reCAPTCHA im Formular) bleiben
+      const kurz = info.text.trim().length < 3000;
+      if (kurz && SPERRE_V76.test(info.text)) return 'Sperrseite (Text)';
+      if (kurz && !info.eingabe && page.frames().some((fr) => PRUEF_FRAME.test(fr.url())))
+        return 'Sperrseite (Prüf-Fenster)';
+      if ([401, 403, 429, 503].includes(httpStatus) && (botSchutz || info.text.trim().length < 1500))
+        return `Sperrseite (HTTP ${httpStatus})`;
       const zeichen = info.text.trim().length;
       if (zeichen < 30 || (zeichen < 150 && info.elemente < 10))
         return `leere Seite (${zeichen} Zeichen, ${info.elemente} Elemente)`;
@@ -164,7 +183,8 @@ export async function aufnehmen({ url, woerter = [], tool = '', ziel, limitMs = 
       grund = await pruefe();
     }
     if (grund) {
-      console.log('Bildschirmaufnahme verworfen:', grund);
+      // v76: im Actions-Log eindeutig: „abgebrochen: Sperrseite“
+      console.log(/^(Sperrseite|Prüfseite)/.test(grund) ? `Bildschirmaufnahme abgebrochen: ${grund}` : `Bildschirmaufnahme verworfen: ${grund}`);
       await context.close();
       return null;
     }
