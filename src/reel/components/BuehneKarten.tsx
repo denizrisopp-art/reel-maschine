@@ -128,6 +128,8 @@ type BrowserRahmenProps = {
   fahrt: number;
   driftProgress: number;
   seit: number;
+  // v77: 1 = Zeiger sichtbar, 0 = aus (z. B. während der Senden-Knopf seinen eigenen Zeiger zeigt)
+  zeigerSicht?: number;
 };
 
 export const BrowserRahmen: React.FC<BrowserRahmenProps> = ({
@@ -139,6 +141,7 @@ export const BrowserRahmen: React.FC<BrowserRahmenProps> = ({
   fahrt,
   driftProgress,
   seit,
+  zeigerSicht = 1,
 }) => {
   const { fps } = useVideoConfig();
   // v45: kam/vorKam sind schon ausgerichtet (richteTakteAus in Reel.tsx)
@@ -218,8 +221,8 @@ export const BrowserRahmen: React.FC<BrowserRahmenProps> = ({
         />
         {k.cursor && (
           <>
-            <KlickRing x={cx} y={cy} progress={clickProgress} />
-            <Zeiger x={cx} y={cy} opacity={klemme(cursorGlide * 2.2, 0, 1)} press={press} />
+            {zeigerSicht > 0.5 && <KlickRing x={cx} y={cy} progress={clickProgress} />}
+            <Zeiger x={cx} y={cy} opacity={klemme(cursorGlide * 2.2, 0, 1) * zeigerSicht} press={press} />
           </>
         )}
       </div>
@@ -240,6 +243,8 @@ type AufnahmeRahmenProps = {
   t0: number;
   /** v58: Aufnahmezeit (s), über die dieser Takt nicht hinausläuft (danach steht das Bild) */
   t1?: number;
+  /** v77: Sichtbarkeit des Aufnahme-Zeigers (0 bis 1) */
+  zeigerSicht?: number;
 };
 
 /**
@@ -258,6 +263,7 @@ export const AufnahmeRahmen: React.FC<AufnahmeRahmenProps> = ({
   seit,
   t0,
   t1,
+  zeigerSicht = 1,
 }) => {
   const { fps } = useVideoConfig();
   const Wv = BUEHNE.b - 2;
@@ -338,8 +344,8 @@ export const AufnahmeRahmen: React.FC<AufnahmeRahmenProps> = ({
             <OffthreadVideo src={src} muted style={{ position: 'absolute', left: 0, top: 0, width: W, height: H }} />
           </Freeze>
         </div>
-        {m && cx > -20 && cy > -20 && cx < Wv + 20 && cy < hv + 20 && (
-          <Zeiger x={cx - 5} y={cy - 4} opacity={1} press={0} />
+        {m && zeigerSicht > 0 && cx > -20 && cy > -20 && cx < Wv + 20 && cy < hv + 20 && (
+          <Zeiger x={cx - 5} y={cy - 4} opacity={zeigerSicht} press={0} />
         )}
       </div>
     </div>
