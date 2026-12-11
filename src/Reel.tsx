@@ -204,6 +204,9 @@ export const Reel: React.FC<ReelProps> = (p) => {
       ? 1
       : spring({ frame: seit, fps, config: { damping: 24, stiffness: 78, mass: 1 } });
 
+  // v77: Ab dem Senden-Knopf gibt es nur noch dessen Zeiger; der Aufnahme-Zeiger blendet in 4 Bildern aus
+  const zeigerSicht = senden && f >= senden.von ? klemme(1 - (f - senden.von) / 4, 0, 1) : 1;
+
   // v54: Inhalt einer Ansicht als Funktion, damit beim Wechsel die alte Ansicht darunter ausblenden kann
   const zeige = (
     takt: (typeof takte)[number],
@@ -228,6 +231,7 @@ export const Reel: React.FC<ReelProps> = (p) => {
           seit={seit}
           t0={takt.clip.t0}
           t1={takt.clip.t1}
+          zeigerSicht={zeigerSicht}
         />
       );
     } else if (takt.inhalt === 'shot' && shot && masse) {
@@ -241,6 +245,7 @@ export const Reel: React.FC<ReelProps> = (p) => {
           fahrt={fahrt}
           driftProgress={driftProgress}
           seit={seit}
+          zeigerSicht={zeigerSicht}
         />
       );
     } else if (takt.inhalt === 'prompt') {
